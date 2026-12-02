@@ -251,7 +251,9 @@ public partial class MainWindow
     {
         try
         {
-            string address = DeviceIdentityGuard.AddressOf(device.ToConnection());
+            // The primary address, as every per-system file is keyed — never the route this
+            // connection happens to take (an on-site alternate would read an empty pin set).
+            string address = device.Address;
             return ChannelPinStore.Default.Get(address,
                 device.ExpectedSerial.Length > 0 ? device.ExpectedSerial : null);
         }

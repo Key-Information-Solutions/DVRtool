@@ -22,11 +22,18 @@ internal static class SavedDeviceClients
         if (device.IsPanel)
             throw new InvalidOperationException(
                 $"'{device.Name}' is a door panel — it has no NVR client.");
-        return device.VendorKind switch
-        {
-            Vendor.Dahua => new DahuaClient(device.ToConnection()),
-            Vendor.NxWitness => new NxWitnessClient(device.ToConnection()),
-            _ => new HikvisionClient(device.ToConnection()),
-        };
+        return device.CreateClient(device.ToConnection());
     }
+
+    /// <summary>
+    /// A recorder's vendor client on one specific connection — Test connection's form, which
+    /// probes each of a record's endpoints rather than whichever the resolver picked.
+    /// </summary>
+    public static INvrClient CreateClient(this SavedDevice device, NvrConnection connection) =>
+        device.VendorKind switch
+        {
+            Vendor.Dahua => new DahuaClient(connection),
+            Vendor.NxWitness => new NxWitnessClient(connection),
+            _ => new HikvisionClient(connection),
+        };
 }

@@ -13,9 +13,17 @@ public static class DeviceIdentityGuard
     /// costs them no extra round trip.
     /// </summary>
     public static IdentityCheck Check(string address, DeviceInfo info,
-        string? expectedSerial = null, string? expectedBy = null, DeviceIdentityStore? store = null) =>
-        (store ?? DeviceIdentityStore.Default)
+        string? expectedSerial = null, string? expectedBy = null, DeviceIdentityStore? store = null)
+    {
+        var check = (store ?? DeviceIdentityStore.Default)
             .Verify(address, DeviceFingerprint.From(info), expectedSerial, expectedBy);
+        // A record's on-site alternate that answers with another box (the same private IP at
+        // a different customer) must stop being chosen, so the next connection falls over to
+        // the primary instead of failing the same way again.
+        if (check.Verdict == IdentityVerdict.Mismatch)
+            EndpointResolver.Shared.Demote(address);
+        return check;
+    }
 
     /// <summary>Fetches the device info and verifies it. Never throws on a mismatch.</summary>
     public static async Task<IdentityCheck> CheckAsync(INvrClient client,

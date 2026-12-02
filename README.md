@@ -97,6 +97,16 @@ feature breaks: nothing works without the web port, playback and export need RTS
 dead SDK port costs Hikvision live view over the SDK transport (plus iVMS-4200 reaching the
 box) while costing a Dahua recorder nothing DVRTool does. A partial pass does not block **Save**.
 
+**On-site IP** (optional, recorders only) is a second route to the same recorder — its LAN
+address and LAN ports (blank = factory ports), for a site with no hairpin NAT where the WAN
+address does not work from inside. DVRTool tries it first with a short TCP connect and falls
+over to **Host / IP** when it does not answer, so on site you get a direct LAN connection and
+anywhere else the WAN one, with nothing to switch; the choice is remembered until this PC's
+network changes, and the status bar says `via on-site 192.168.1.64` when it is in use. The
+record's serial binding still applies, so the same private address at another customer is
+skipped rather than used. **Test connection** tests both routes and flags two that reach
+different recorders.
+
 **Save** adds the NVR to the list. Saved NVRs
 persist to `%APPDATA%\DVRTool\devices.json`, and each password is **DPAPI-protected for
 the current Windows user** (`ProtectedData.Protect`, `CurrentUser` scope) — it cannot be

@@ -1,7 +1,7 @@
 <Window x:Class="DVRTool.App.AddDeviceWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Add device" Height="650" Width="400"
+        Title="Add device" Height="720" Width="400"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
     <Grid Margin="12">
         <Grid.ColumnDefinitions>
@@ -9,6 +9,8 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -86,13 +88,45 @@
                   Content="Use HTTPS (cert pinned on first use)"
                   Checked="OnTlsChecked" Unchecked="OnTlsUnchecked"/>
 
-        <TextBlock Grid.Row="9" Grid.Column="0" Text="Username" VerticalAlignment="Center"/>
-        <TextBox x:Name="UserBox" Grid.Row="9" Grid.Column="1" Margin="0,3"/>
+        <!-- Optional second route to the same recorder, tried FIRST: its LAN address, for a
+             site with no hairpin NAT where the WAN address does not work from inside. The
+             resolver falls over to Host / IP above whenever this does not answer. -->
+        <TextBlock x:Name="OnSiteHostLabel" Grid.Row="9" Grid.Column="0" Text="On-site IP"
+                   VerticalAlignment="Center"/>
+        <TextBox x:Name="OnSiteHostBox" Grid.Row="9" Grid.Column="1" Margin="0,3">
+            <TextBox.ToolTip>
+                <TextBlock>
+                    Optional. The recorder's LAN address, for a site without hairpin NAT.<LineBreak/>
+                    DVRTool tries it first and falls over to Host / IP above when it does<LineBreak/>
+                    not answer — so on site you get a direct LAN connection, and anywhere<LineBreak/>
+                    else the WAN address, with nothing to switch.<LineBreak/>
+                    <LineBreak/>
+                    Once this record is bound to a serial, a different recorder answering<LineBreak/>
+                    on this IP (the same private address at another site) is skipped.
+                </TextBlock>
+            </TextBox.ToolTip>
+        </TextBox>
 
-        <TextBlock Grid.Row="10" Grid.Column="0" Text="Password" VerticalAlignment="Center"/>
-        <PasswordBox x:Name="PassBox" Grid.Row="10" Grid.Column="1" Margin="0,3"/>
+        <TextBlock x:Name="OnSitePortsLabel" Grid.Row="10" Grid.Column="0" Text="On-site ports"
+                   VerticalAlignment="Center"/>
+        <StackPanel x:Name="OnSitePortsRow" Grid.Row="10" Grid.Column="1" Margin="0,3"
+                    Orientation="Horizontal"
+                    ToolTip="The recorder's own ports on its LAN — usually the factory ones, whatever the WAN forwards are. Blank = the vendor's factory port.">
+            <TextBlock Text="HTTP" VerticalAlignment="Center" Margin="0,0,3,0"/>
+            <TextBox x:Name="OnSiteHttpBox" Width="48"/>
+            <TextBlock x:Name="OnSiteRtspLabel" Text="RTSP" VerticalAlignment="Center" Margin="8,0,3,0"/>
+            <TextBox x:Name="OnSiteRtspBox" Width="48"/>
+            <TextBlock x:Name="OnSiteSdkLabel" Text="SDK" VerticalAlignment="Center" Margin="8,0,3,0"/>
+            <TextBox x:Name="OnSiteSdkBox" Width="48"/>
+        </StackPanel>
 
-        <TextBlock x:Name="PasswordHint" Grid.Row="11" Grid.Column="1"
+        <TextBlock Grid.Row="11" Grid.Column="0" Text="Username" VerticalAlignment="Center"/>
+        <TextBox x:Name="UserBox" Grid.Row="11" Grid.Column="1" Margin="0,3"/>
+
+        <TextBlock Grid.Row="12" Grid.Column="0" Text="Password" VerticalAlignment="Center"/>
+        <PasswordBox x:Name="PassBox" Grid.Row="12" Grid.Column="1" Margin="0,3"/>
+
+        <TextBlock x:Name="PasswordHint" Grid.Row="13" Grid.Column="1"
                    Text="Leave blank to keep the current password."
                    FontStyle="Italic" Foreground="Gray" Visibility="Collapsed"/>
 
@@ -100,9 +134,9 @@
              difference of wall-clock DIGITS, because the offset a recorder declares is the
              field that lies — so a recorder deliberately set to another zone reads as drifted
              until this says how far it is meant to be. -->
-        <TextBlock x:Name="ClockOffsetLabel" Grid.Row="12" Grid.Column="0" Text="Clock offset"
+        <TextBlock x:Name="ClockOffsetLabel" Grid.Row="14" Grid.Column="0" Text="Clock offset"
                    VerticalAlignment="Center"/>
-        <StackPanel x:Name="ClockOffsetRow" Grid.Row="12" Grid.Column="1" Margin="0,3"
+        <StackPanel x:Name="ClockOffsetRow" Grid.Row="14" Grid.Column="1" Margin="0,3"
                     Orientation="Horizontal">
             <TextBox x:Name="ClockOffsetBox" Width="60">
                 <TextBox.ToolTip>
@@ -123,7 +157,7 @@
         <!-- Edit mode only: which physical device this record is bound to. Shown because
              the binding is what refuses a connection when a port starts forwarding somewhere
              else, so the operator has to be able to see it and, deliberately, release it. -->
-        <StackPanel x:Name="IdentityRow" Grid.Row="13" Grid.Column="0" Grid.ColumnSpan="2"
+        <StackPanel x:Name="IdentityRow" Grid.Row="15" Grid.Column="0" Grid.ColumnSpan="2"
                     Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
             <TextBlock x:Name="IdentityText" TextWrapping="Wrap" MaxWidth="290"
                        VerticalAlignment="Center" Foreground="Gray" FontStyle="Italic"/>
@@ -131,7 +165,7 @@
                     Padding="8,2"/>
         </StackPanel>
 
-        <StackPanel Grid.Row="14" Grid.Column="0" Grid.ColumnSpan="2"
+        <StackPanel Grid.Row="16" Grid.Column="0" Grid.ColumnSpan="2"
                     Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
             <Button x:Name="TestButton" Content="Test connection" Click="OnTest" Padding="10,4"/>
             <Button Content="Save" Click="OnSave" Margin="8,0,0,0" Padding="14,4" IsDefault="True"/>
@@ -139,7 +173,7 @@
         </StackPanel>
 
         <!-- Scrolls because four wrapped result lines can outgrow the fixed dialog. -->
-        <ScrollViewer Grid.Row="15" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,10,0,0"
+        <ScrollViewer Grid.Row="17" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,10,0,0"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="TestResults"/>
         </ScrollViewer>

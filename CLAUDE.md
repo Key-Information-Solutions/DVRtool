@@ -105,6 +105,27 @@ a blank serial is *unverifiable*, never a match; `AccessCard.PanelHost` is the
 `DeviceIdentityException` is deliberately not an `NvrException`, so per-device "carry on with
 the rest" handlers do not swallow it.
 
+**On-site addresses** (2026-12-02, `DeviceEndpoints.cs` in Core): a saved recorder may carry
+`AlternateEndpoints` — its own host **and ports** (a LAN rarely shares the WAN forward's
+numbers) — for sites with no hairpin NAT. `SavedDevice.ToConnection()` routes through
+`EndpointResolver.Shared`: alternates are TCP-probed in order (900 ms, the primary is never
+probed — it is the last resort, and from inside a no-hairpin site it hangs or hits the
+router), the first that accepts wins, and the choice (including "none answered") is cached
+until `NetworkChange` fires or 10 minutes pass. The GUI resolves **async on device selection**
+so the sync `ToConnection()` calls behind every tab are cache hits, never a UI-thread wait on a
+dead private IP. Safety rests on the identity guard: `DeviceIdentityGuard.Check` calls
+`Demote(address)` on **every** mismatch, so a 192.168.1.x that is another customer's box is
+skipped until the network changes, and the main window falls over to the primary once instead
+of showing the wrong-device dialog. Everything keyed per system — `Address`, identity
+binding, channel pins (`MainWindow.CameraSettings` now reads pins by `device.Address`, not by
+the connection), `FleetAudit` — stays on the **primary** address. **Panels ignore
+alternates**: a panel's address label keys its roster, the policy and every card. Test
+connection probes every route in its own block and refuses to bind when two routes report
+different serials. An unbound record that first connects via the on-site route binds to what
+answered there, exactly as if that IP were its primary. Verified live on the lab recorder:
+dead primary + LAN alternate → "via on-site" in 289 ms; dead alternate → primary in ~1 s. Not
+exercised live: the wrong-device fallback (needs a second recorder on one shared account).
+
 **User accounts** (2026-09-17, `docs/user-management.md`): the recorders' own login accounts —
 the GUI **Users** tab in DVR/NVR mode and `dvrtool users list | add`. Reads are Hikvision and
 Dahua; **writes are Hikvision only and add-only**, because creating an account cannot lock

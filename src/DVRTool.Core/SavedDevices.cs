@@ -31,6 +31,22 @@ public sealed class SavedDevice
     public int SdkPort { get; set; } = VendorPorts.HikvisionSdk;
 
     public bool UseTls { get; set; }
+
+    /// <summary>
+    /// Other addresses for this same system, tried <b>before</b> <see cref="Host"/> — in
+    /// practice its on-site LAN address, for a site with no hairpin NAT. Empty for most
+    /// records, and absent from records written by older builds.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ToConnection()"/> routes through <see cref="EndpointResolver"/>, which uses
+    /// the first of these that accepts a TCP connection and falls over to the primary when
+    /// none do. Everything keyed per system — identity binding, channel pins, the fleet audit —
+    /// stays keyed on the primary <see cref="Address"/>, so a record does not become a
+    /// different system by being reached another way. TLS and credentials are shared: it is
+    /// the same box.
+    /// </remarks>
+    public List<DeviceEndpoint> AlternateEndpoints { get; set; } = [];
+
     public string Username { get; set; } = "";
     public string ProtectedPassword { get; set; } = "";
 
@@ -102,18 +118,51 @@ public sealed class SavedDevice
             Convert.FromBase64String(ProtectedPassword), null, DataProtectionScope.CurrentUser));
 #pragma warning restore CA1416
 
-    public NvrConnection ToConnection() => new()
+    /// <summary>The primary (WAN) address as an endpoint.</summary>
+    [JsonIgnore]
+    public DeviceEndpoint PrimaryEndpoint => new()
     {
         Host = Host,
         HttpPort = HttpPort,
         RtspPort = RtspPort,
         SdkPort = SdkPort,
+    };
+
+    /// <summary>Every endpoint in the order they are tried: alternates, then the primary last.</summary>
+    public IReadOnlyList<DeviceEndpoint> AllEndpoints() =>
+        AlternateEndpoints.Where(e => !IsPanel && e.Host.Trim().Length > 0)
+            .Append(PrimaryEndpoint)
+            .ToList();
+
+    /// <summary>True when the record has somewhere to go besides its primary address.</summary>
+    [JsonIgnore]
+    public bool HasAlternates => !IsPanel && AlternateEndpoints.Any(e => e.Host.Trim().Length > 0);
+
+    /// <summary>
+    /// This record as a connection, to whichever of its endpoints answers from here (see
+    /// <see cref="AlternateEndpoints"/>). A record with no alternates never probes anything.
+    /// </summary>
+    public NvrConnection ToConnection() =>
+        ToConnection(HasAlternates ? EndpointResolver.Shared.Resolve(this).Endpoint : PrimaryEndpoint);
+
+    /// <summary>This record as a connection to one specific endpoint — Test connection's form.</summary>
+    public NvrConnection ToConnection(DeviceEndpoint endpoint) => new()
+    {
+        Host = endpoint.Host,
+        HttpPort = endpoint.HttpPort,
+        RtspPort = endpoint.RtspPort,
+        SdkPort = endpoint.SdkPort,
         Username = Username,
         Password = Password,
         UseTls = UseTls,
     };
 
     /// <summary>This record as the Access engine's connection type. Panels only.</summary>
+    /// <remarks>
+    /// Always the primary address: a panel's address label is the key its roster, the access
+    /// policy and every card are stamped with, so reaching it another way would split one
+    /// panel into two. Alternates are a recorder feature.
+    /// </remarks>
     public AccessPanelConnection ToPanelConnection() => new()
     {
         Host = Host,

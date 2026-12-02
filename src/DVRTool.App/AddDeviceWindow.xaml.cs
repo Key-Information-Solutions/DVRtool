@@ -29,6 +29,10 @@ public partial class AddDeviceWindow : Window
     // must not silently re-bind it. "Unbind" is the deliberate way to release it.
     private string _expectedSerial = "";
 
+    // Edit mode: alternates beyond the first, which this dialog has one row for. Carried
+    // across a save untouched (devices.json is hand-editable) rather than silently dropped.
+    private List<DeviceEndpoint> _extraAlternates = [];
+
     public SavedDevice? Result { get; private set; }
 
     public AddDeviceWindow(IEnumerable<SavedDevice>? fleet = null)
@@ -68,6 +72,14 @@ public partial class AddDeviceWindow : Window
         SdkPortBox.Text = device.SdkPort.ToString();
         UserBox.Text = device.Username;
         ClockOffsetBox.Text = device.ExpectedOffsetMinutes?.ToString() ?? "";
+        if (device.AlternateEndpoints.FirstOrDefault() is { } onSite)
+        {
+            OnSiteHostBox.Text = onSite.Host;
+            OnSiteHttpBox.Text = onSite.HttpPort.ToString();
+            OnSiteRtspBox.Text = onSite.RtspPort.ToString();
+            OnSiteSdkBox.Text = onSite.SdkPort > 0 ? onSite.SdkPort.ToString() : "";
+            _extraAlternates = device.AlternateEndpoints.Skip(1).ToList();
+        }
         PasswordHint.Visibility = Visibility.Visible;
     }
 
@@ -134,6 +146,11 @@ public partial class AddDeviceWindow : Window
         // A door panel has no clock DVRTool reads, so it has nothing to measure drift against.
         ClockOffsetLabel.Visibility = recorderRows;
         ClockOffsetRow.Visibility = recorderRows;
+        // A panel's address is the key its roster is stamped with, so it has one route only.
+        OnSiteHostLabel.Visibility = recorderRows;
+        OnSiteHostBox.Visibility = recorderRows;
+        OnSitePortsLabel.Visibility = recorderRows;
+        OnSitePortsRow.Visibility = recorderRows;
 
         if (panel)
         {
@@ -244,6 +261,8 @@ public partial class AddDeviceWindow : Window
         SdkPortLabel.Visibility = visibility;
         SdkPortBox.Visibility = visibility;
         SdkPortHint.Visibility = visibility;
+        OnSiteSdkLabel.Visibility = visibility;
+        OnSiteSdkBox.Visibility = visibility;
     }
 
     /// <summary>The RTSP row disappears for a record that reaches its server through the cloud relay.</summary>
@@ -252,6 +271,44 @@ public partial class AddDeviceWindow : Window
         var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         RtspPortLabel.Visibility = visibility;
         RtspPortBox.Visibility = visibility;
+    }
+
+    /// <summary>
+    /// The on-site row as an endpoint, or null when it is blank. Blank ports mean the
+    /// vendor's factory ones — on a LAN nothing is forwarded, so that is the usual answer.
+    /// </summary>
+    private DeviceEndpoint? BuildOnSite(Vendor vendor, bool tls, out string? error)
+    {
+        error = null;
+        string host = OnSiteHostBox.Text.Trim();
+        if (host.Length == 0)
+            return null;
+
+        bool PortOr(TextBox box, int fallback, out int port)
+        {
+            port = fallback;
+            return box.Text.Trim().Length == 0 || TryPort(box.Text, out port);
+        }
+
+        // Nx's single port is 7001 on the LAN even when the record itself rides the relay's 443.
+        int webDefault = vendor == Vendor.NxWitness
+            ? VendorPorts.NxWitnessServer
+            : VendorPorts.Web(vendor, tls);
+        int sdkDefault = VendorPorts.HasSdkPort(vendor) ? VendorPorts.Sdk(vendor) : 0;
+        if (!PortOr(OnSiteHttpBox, webDefault, out int http) ||
+            !PortOr(OnSiteRtspBox, VendorPorts.Rtsp(vendor), out int rtsp) ||
+            !PortOr(OnSiteSdkBox, sdkDefault, out int sdk))
+        {
+            error = "On-site ports must be numbers between 1 and 65535 (blank = factory port).";
+            return null;
+        }
+        return new DeviceEndpoint
+        {
+            Host = host,
+            HttpPort = http,
+            RtspPort = rtsp,
+            SdkPort = VendorPorts.HasSdkPort(vendor) ? sdk : 0,
+        };
     }
 
     private SavedDevice? BuildDevice(out string? error)
@@ -298,6 +355,25 @@ public partial class AddDeviceWindow : Window
             expectedOffset = offsetMinutes;
         }
 
+        DeviceEndpoint? onSite = null;
+        if (!panel)
+        {
+            onSite = BuildOnSite(vendor, TlsCheck.IsChecked == true, out string? onSiteError);
+            if (onSiteError is not null)
+            {
+                error = onSiteError;
+                return null;
+            }
+            if (onSite is not null &&
+                string.Equals(onSite.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                onSite.HttpPort == httpPort)
+            {
+                error = "The on-site address is the same as Host / IP — leave it blank, or enter " +
+                    "the recorder's LAN address.";
+                return null;
+            }
+        }
+
         var device = new SavedDevice
         {
             Name = NameBox.Text.Trim().Length > 0 ? NameBox.Text.Trim() : host,
@@ -310,6 +386,9 @@ public partial class AddDeviceWindow : Window
             UseTls = !panel && TlsCheck.IsChecked == true,
             Username = UserBox.Text.Trim(),
             ExpectedOffsetMinutes = expectedOffset,
+            AlternateEndpoints = panel
+                ? []
+                : (onSite is null ? _extraAlternates : _extraAlternates.Prepend(onSite)).ToList(),
         };
         device.ExpectedSerial = _expectedSerial;
         if (PassBox.Password.Length == 0 && _existingProtectedPassword is not null)
@@ -387,49 +466,39 @@ public partial class AddDeviceWindow : Window
             return;
         }
 
-        // All the ports at once: an installer chasing a missing port forward wants the
-        // whole picture, and a firewalled port costs a full timeout to discover. A vendor
-        // with no SDK port (Nx) gets two rows, not a third one probing nothing.
-        var conn = device.ToConnection();
-        string webLabel = device.UseTls ? $"HTTPS {conn.HttpPort}" : $"HTTP {conn.HttpPort}";
-        string rtspLabel = $"RTSP {conn.RtspPort}";
-        // Named the way the device names it, matching the dialog's own row label above. Taken
-        // from the snapshot in `device`, not the live combo: the operator is free to keep
-        // editing while the probes run, and every line of this report has to describe the
-        // system that was actually tested.
-        string sdkLabel = device.VendorKind == Vendor.Dahua
-            ? $"TCP {conn.SdkPort}"
-            : $"SDK {conn.SdkPort}";
-        bool hasSdkPort = VendorPorts.HasSdkPort(device.VendorKind);
-        // The DW Cloud relay carries HTTPS only, so there is no RTSP port to probe through it.
-        bool viaRelay = device.VendorKind == Vendor.NxWitness && NxCloudRelay.IsRelayHost(device.Host);
-
         TestResults.Children.Clear();
-        var webRow = AddRow(webLabel);
-        var rtspRow = viaRelay ? null : AddRow(rtspLabel);
-        var sdkRow = hasSdkPort ? AddRow(sdkLabel) : null;
-
         TestButton.IsEnabled = false;
         try
         {
-            var (web, rtsp, sdk) = ConnectivityProbe.StartAll(
-                conn, device.CreateClient, _probes.Token,
-                device.ExpectedSerial.Length > 0 ? device.ExpectedSerial : null,
-                device.Name);
-            var renders = new List<Task<ProbeResult>> { RenderWhenDone(webRow, webLabel, web) };
-            if (rtspRow is not null)
-                renders.Add(RenderWhenDone(rtspRow, rtspLabel, rtsp));
-            if (sdkRow is not null)
-                renders.Add(RenderWhenDone(sdkRow, sdkLabel, sdk));
-            var results = await Task.WhenAll(renders);
-            AddSummary(results, device.VendorKind);
+            // Every route at once — the on-site one off site costs a full timeout, and the
+            // operator should not wait for it before seeing the WAN answer. Each route gets its
+            // own block so the rows and summaries cannot interleave.
+            var endpoints = device.AllEndpoints();
+            var tests = endpoints
+                .Select((endpoint, i) => StartEndpointTest(device, endpoint,
+                    isAlternate: i < endpoints.Count - 1, labelled: endpoints.Count > 1))
+                .ToList();
+            var outcomes = await Task.WhenAll(tests);
 
-            // A test that reached the device is the natural moment to bind the record to it —
-            // the operator is looking at the serial it just reported.
-            var seen = results[0].Identity?.Seen;
-            if (_expectedSerial.Length == 0 && seen is { IsUsable: true } &&
-                results[0].Status != ProbeStatus.WrongDevice)
+            // The one thing a per-route test cannot see: two routes that both work but reach
+            // different boxes. Binding either would make the other one fail every time.
+            var serials = outcomes
+                .Select(o => o.Results[0])
+                .Where(r => r.Status != ProbeStatus.WrongDevice && r.Identity?.Seen is { IsUsable: true })
+                .Select(r => r.Identity!.Seen)
+                .ToList();
+            bool split = serials.Select(f => f.NormalizedSerial).Distinct().Count() > 1;
+            if (split)
             {
+                ShowLine("The on-site address and Host / IP answered as DIFFERENT recorders (" +
+                    string.Join(" vs ", serials.Select(f => f.Serial.Trim()).Distinct()) +
+                    "). One of them points at the wrong system — fix it before saving. The record " +
+                    "was not bound.", Brushes.Firebrick, italic: true);
+            }
+            else if (_expectedSerial.Length == 0 && serials.FirstOrDefault() is { } seen)
+            {
+                // A test that reached the device is the natural moment to bind the record to
+                // it — the operator is looking at the serial it just reported.
                 _expectedSerial = seen.Serial.Trim();
                 ShowIdentity();
             }
@@ -443,6 +512,66 @@ public partial class AddDeviceWindow : Window
         {
             TestButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// Adds one route's block (heading, a row per port) and starts its probes. The rows are
+    /// built synchronously so the blocks appear in the order the routes are tried.
+    /// </summary>
+    private async Task<(DeviceEndpoint Endpoint, ProbeResult[] Results)> StartEndpointTest(
+        SavedDevice device, DeviceEndpoint endpoint, bool isAlternate, bool labelled)
+    {
+        var block = new StackPanel { Margin = new Thickness(0, 0, 0, labelled ? 6 : 0) };
+        TestResults.Children.Add(block);
+        if (labelled)
+            block.Children.Add(new TextBlock
+            {
+                Text = isAlternate ? $"On-site — {endpoint.Host} (tried first)" : $"Host / IP — {endpoint.Host}",
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 2),
+            });
+
+        // All the ports at once: an installer chasing a missing port forward wants the
+        // whole picture, and a firewalled port costs a full timeout to discover. A vendor
+        // with no SDK port (Nx) gets two rows, not a third one probing nothing.
+        var conn = device.ToConnection(endpoint);
+        string webLabel = device.UseTls ? $"HTTPS {conn.HttpPort}" : $"HTTP {conn.HttpPort}";
+        string rtspLabel = $"RTSP {conn.RtspPort}";
+        // Named the way the device names it, matching the dialog's own row label above. Taken
+        // from the snapshot in `device`, not the live combo: the operator is free to keep
+        // editing while the probes run, and every line of this report has to describe the
+        // system that was actually tested.
+        string sdkLabel = device.VendorKind == Vendor.Dahua
+            ? $"TCP {conn.SdkPort}"
+            : $"SDK {conn.SdkPort}";
+        bool hasSdkPort = VendorPorts.HasSdkPort(device.VendorKind);
+        // The DW Cloud relay carries HTTPS only, so there is no RTSP port to probe through it.
+        bool viaRelay = device.VendorKind == Vendor.NxWitness && NxCloudRelay.IsRelayHost(endpoint.Host);
+
+        var webRow = AddRow(webLabel, block);
+        var rtspRow = viaRelay ? null : AddRow(rtspLabel, block);
+        var sdkRow = hasSdkPort ? AddRow(sdkLabel, block) : null;
+
+        var (web, rtsp, sdk) = ConnectivityProbe.StartAll(
+            conn, () => device.CreateClient(conn), _probes.Token,
+            device.ExpectedSerial.Length > 0 ? device.ExpectedSerial : null,
+            device.Name);
+        var renders = new List<Task<ProbeResult>> { RenderWhenDone(webRow, webLabel, web) };
+        if (rtspRow is not null)
+            renders.Add(RenderWhenDone(rtspRow, rtspLabel, rtsp));
+        if (sdkRow is not null)
+            renders.Add(RenderWhenDone(sdkRow, sdkLabel, sdk));
+        var results = await Task.WhenAll(renders);
+
+        // A dead on-site route is the normal state of affairs anywhere but on site, so it
+        // gets an explanation rather than the red "nothing works" summary.
+        if (isAlternate && results[0].Severity == ProbeSeverity.Fail &&
+            results[0].Status != ProbeStatus.WrongDevice)
+            ShowLine("Not reachable from here — expected when you are not on site. DVRTool " +
+                "uses Host / IP instead.", Brushes.Gray, italic: true, target: block);
+        else
+            AddSummary(results, device.VendorKind, block);
+        return (endpoint, results);
     }
 
     /// <summary>
@@ -503,7 +632,7 @@ public partial class AddDeviceWindow : Window
     /// feature breaks: web is fatal, RTSP kills playback-by-time, and on Hikvision the SDK
     /// port kills the Live tab's other transport.
     /// </summary>
-    private void AddSummary(ProbeResult[] results, Vendor vendor)
+    private void AddSummary(ProbeResult[] results, Vendor vendor, Panel? target = null)
     {
         var worst = results.Max(r => r.Severity);
         if (worst == ProbeSeverity.Pass)
@@ -513,7 +642,7 @@ public partial class AddDeviceWindow : Window
                 3 => "All three ports reachable.",
                 2 => "Both ports reachable.",
                 _ => "Reachable through the DW Cloud relay. " + NxWitnessClient.NoRtspViaRelay,
-            }, Brushes.DarkGreen, italic: true);
+            }, Brushes.DarkGreen, italic: true, target);
             return;
         }
 
@@ -532,7 +661,7 @@ public partial class AddDeviceWindow : Window
                 " answered but not as expected — the port is open; check the device side");
 
         ShowLine("Saving is still allowed. " + string.Join(". ", notes) + ".",
-            worst == ProbeSeverity.Fail ? Brushes.Firebrick : Brushes.DarkGoldenrod, italic: true);
+            worst == ProbeSeverity.Fail ? Brushes.Firebrick : Brushes.DarkGoldenrod, italic: true, target);
     }
 
     private static string PortName(ProbeTarget target, Vendor vendor) => target switch
@@ -562,7 +691,7 @@ public partial class AddDeviceWindow : Window
              "reach this recorder from here",
     };
 
-    private TextBlock AddRow(string pending)
+    private TextBlock AddRow(string pending, Panel? target = null)
     {
         var row = new TextBlock
         {
@@ -571,7 +700,7 @@ public partial class AddDeviceWindow : Window
             Margin = new Thickness(0, 0, 0, 2),
             Foreground = Brushes.Gray,
         };
-        TestResults.Children.Add(row);
+        (target ?? TestResults).Children.Add(row);
         return row;
     }
 
@@ -581,9 +710,9 @@ public partial class AddDeviceWindow : Window
         ShowLine(text, color, italic: false);
     }
 
-    private void ShowLine(string text, Brush color, bool italic)
+    private void ShowLine(string text, Brush color, bool italic, Panel? target = null)
     {
-        TestResults.Children.Add(new TextBlock
+        (target ?? TestResults).Children.Add(new TextBlock
         {
             Text = text,
             TextWrapping = TextWrapping.Wrap,

@@ -328,18 +328,44 @@ public partial class MainWindow : Window
 
         try
         {
+            _clientCts = new CancellationTokenSource();
+
+            // A record with an on-site address picks its route before the client is built:
+            // the probe is async here so ToConnection() below is a cache hit, never a
+            // UI-thread wait on an unreachable private IP.
+            EndpointChoice? route = null;
+            if (device.HasAlternates)
+            {
+                SetStatus($"Finding {device.Name} …");
+                route = await EndpointResolver.Shared.ResolveAsync(device, _clientCts.Token);
+                if (gen != _selectionGen)
+                    return;
+            }
+
             _client = device.CreateClient();
             _currentDevice = device;
-            _clientCts = new CancellationTokenSource();
-            SetStatus($"Connecting to {device.Name} …");
+            SetStatus($"Connecting to {device.Name}{Via(route)} …");
 
             // Identity before content. Logging in proves the credentials, not the hardware:
             // several systems behind one address are told apart by forwarded port alone, and
             // one shared account across the fleet means a wrong port yields a healthy-looking
             // channel list, a playable stream and an export filed under this device's name
             // holding another site's footage.
-            if (!await VerifyDeviceAsync(device, _client, gen, _clientCts.Token))
-                return;
+            if (!await VerifyDeviceAsync(device, _client, gen, _clientCts.Token, route?.IsAlternate == true))
+            {
+                // The on-site address answered as another recorder (the same private IP at a
+                // different customer). The guard has demoted it, so a rebuilt client goes to
+                // the primary: fall over once, quietly, rather than refusing the device.
+                if (gen != _selectionGen || !_fallBackToPrimary)
+                    return;
+                _fallBackToPrimary = false;
+                _client?.Dispose();
+                _client = device.CreateClient();
+                route = EndpointResolver.Shared.Current(device);
+                SetStatus($"Connecting to {device.Name}{Via(route)} (the on-site address is another recorder here) …");
+                if (!await VerifyDeviceAsync(device, _client, gen, _clientCts.Token, onAlternate: false))
+                    return;
+            }
 
             var channels = await _client.GetChannelsAsync(_clientCts.Token);
             if (gen != _selectionGen)
@@ -347,7 +373,7 @@ public partial class MainWindow : Window
             ChannelList.ItemsSource = channels.Select(c => new ChannelItem(c)).ToList();
             if (channels.Count > 0)
                 ChannelList.SelectedIndex = 0;
-            SetStatus($"{device.Name}: {channels.Count} channel(s).");
+            SetStatus($"{device.Name}: {channels.Count} channel(s){Via(route)}.");
             OnChannelsLoadedForLiveGrid();
         }
         catch (OperationCanceledException)
@@ -372,8 +398,9 @@ public partial class MainWindow : Window
     /// left-hand list still shows the name the operator picked.
     /// </remarks>
     private async Task<bool> VerifyDeviceAsync(
-        SavedDevice device, INvrClient client, int gen, CancellationToken ct)
+        SavedDevice device, INvrClient client, int gen, CancellationToken ct, bool onAlternate = false)
     {
+        _fallBackToPrimary = false;
         IdentityCheck check;
         try
         {
@@ -396,6 +423,14 @@ public partial class MainWindow : Window
 
         if (gen != _selectionGen)
             return false;
+
+        if (check.Verdict == IdentityVerdict.Mismatch && onAlternate)
+        {
+            // Not this record's fault and not the operator's: the caller falls over to the
+            // primary address instead of showing the wrong-device dialog.
+            _fallBackToPrimary = true;
+            return false;
+        }
 
         if (check.Verdict == IdentityVerdict.Mismatch)
         {
@@ -994,6 +1029,13 @@ public partial class MainWindow : Window
     }
 
     private void SetStatus(string text) => StatusText.Text = text;
+
+    /// <summary>" via on-site 192.168.1.64" when a record is reached by an alternate, else "".</summary>
+    private static string Via(EndpointChoice? route) =>
+        route is { IsAlternate: true } ? $" via {route.Describe()}" : "";
+
+    // Set by VerifyDeviceAsync when an on-site alternate turned out to be another recorder.
+    private bool _fallBackToPrimary;
 
     private static string Shorten(string s) => s.Length <= 200 ? s : s[..200] + "…";
 }
