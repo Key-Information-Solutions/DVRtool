@@ -662,3 +662,33 @@ Verified 2026-09-11 by driving the GUI through UI Automation: switching the sing
 six recorders (KISFL, PS Acura 1, OSA Boca, PS Kia, PS Mitsubishi) over SDK and RTSP, in both
 directions and eight times running, paints every time — so a plain device switch is not itself
 a black-pane path on 1.1.1.
+
+## 10. Cameras with audio: black, blank or frozen tiles
+
+Found 2026-12-02 on the lab recorder: four cameras (display channels 2, 5, 8 and 9) showed a
+black pane, a blank pane, a picture that came up late and lagged, or one frame frozen for over
+a minute, while the recorder's own monitor showed all four fine. The one thing they shared:
+**audio switched on**. Every channel without an audio track played.
+
+Hikvision stamps the audio PES of a live program stream from a **different clock** than the
+pack SCR and video PTS (which are equal to each other). The gap is constant within a session:
+about 6.6 h on the G.711 cameras and 13.3 h on the AAC ones. ffmpeg only warns ("timestamp
+discontinuity"). LibVLC 3.0.21's ps demuxer can't cope. Playing the same 6 s capture
+with the grid's own options gave: as received, **0 frames** (or 1 frame and then `Ended`);
+with the audio PES removed, or with the audio PTS moved onto the SCR, a full 20 fps.
+**`:no-audio` does not help**, because the demuxer reads the audio timestamps before the ES is
+dropped. Whether a given tile stalls depends on whether an audio packet lands before the first
+video frames, so it varies from one session to the next: the same camera can play, start late or freeze.
+
+`PsAudioClockFix` (in `DVRTool.Vendors.HikvisionSdk`, run inside `SdkMediaStream.Append`, so
+the GUI and `dvrtool live` both get it) rewrites each audio PTS/DTS in place, keeping the gap
+measured at the first audio packet, and measures it again if it jumps by more than 10 s. It
+inserts and removes nothing, passes the SDK's `IMKH` header and anything unparseable through
+untouched, holds back only a tail that could be the first bytes of a start code (released on
+`Complete`), and never throws. Audio stays usable: it plays offset from the video by whatever
+the gap was at the first packet, which is close enough for live. Verified on the lab recorder
+by capturing channels 2, 5 and 9 through the patched CLI and playing each in LibVLC with audio
+on and off: 113–223 frames in 5 s, 0 lost.
+
+RTSP is not affected the same way (live555 re-times each RTP stream on its own), so the fix
+lives only in the SDK path.

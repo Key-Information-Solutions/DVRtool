@@ -31,6 +31,7 @@ public sealed class SdkMediaStream : Stream
 {
     private readonly Queue<byte[]> _chunks = new();
     private readonly object _gate = new();
+    private readonly PsAudioClockFix _audioClock = new();
 
     private int _buffered;
     private byte[]? _partial;
@@ -73,6 +74,9 @@ public sealed class SdkMediaStream : Stream
     /// <summary>Set when a read gave up waiting; distinguishes a stall from a clean stop.</summary>
     public bool Stalled { get; private set; }
 
+    /// <summary>Audio packets moved onto the video clock so far (<see cref="PsAudioClockFix"/>).</summary>
+    public long AudioPacketsRebased { get { lock (_gate) return _audioClock.AudioPacketsRebased; } }
+
     /// <summary>
     /// Copies one callback buffer in. Never blocks, and never throws — it is called from
     /// native code, where an escaping exception kills the process rather than failing a call.
@@ -99,6 +103,21 @@ public sealed class SdkMediaStream : Stream
                 return;
 
             BytesReceived += length;
+
+            // Audio timestamps from a separate clock stall LibVLC's demuxer outright (black or
+            // frozen tile) - see PsAudioClockFix. Applied before the drop logic, so the
+            // parser always sees the stream in order even when the reader falls behind.
+            try
+            {
+                chunk = _audioClock.Process(chunk);
+            }
+            catch
+            {
+                // Pass the original through rather than lose video over an audio fix.
+            }
+            if (chunk.Length == 0)
+                return;
+
             _chunks.Enqueue(chunk);
             _buffered += length;
 
@@ -127,6 +146,17 @@ public sealed class SdkMediaStream : Stream
     {
         lock (_gate)
         {
+            if (!_completed)
+            {
+                // A header split across the last two callbacks has no second half coming:
+                // deliver its bytes rather than lose them.
+                var rest = _audioClock.Flush();
+                if (rest.Length > 0)
+                {
+                    _chunks.Enqueue(rest);
+                    _buffered += rest.Length;
+                }
+            }
             _completed = true;
             _fault ??= fault;
             Monitor.PulseAll(_gate);
