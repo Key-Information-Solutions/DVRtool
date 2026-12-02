@@ -712,6 +712,9 @@ public partial class MainWindow : Window
                 "If ffmpeg is not installed, put it on PATH and export again.");
 
         TryDelete(plan.DownloadPath);
+        if (result.AudioDropped)
+            return new ExportOutcome(true,
+                $"Saved {plan.FinalPath} ({MegabytesOf(plan.FinalPath)}), without sound: the camera's audio could not be copied.");
         return new ExportOutcome(true, $"Saved {plan.FinalPath} ({MegabytesOf(plan.FinalPath)}).");
     }
 

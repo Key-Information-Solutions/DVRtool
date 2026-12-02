@@ -103,6 +103,42 @@ bucketed). When a body ends (`EndReached`) or the playhead runs off known footag
 next run is requested automatically; when the day's footage ends, playback stops and
 says so. Speed is `MediaPlayer.SetRate`; pause is `SetPause`, which pauses the download.
 
+## Export list (several cameras, one click)
+
+For an incident on several cameras: the same clip from many cameras, or clips from several
+recorders at different times (two buildings, each seen from its own NVR). Built 2026-12-02
+after an afternoon of re-cutting the same window by hand for two overlapping channels.
+
+- **Playback tab:** `+ Add to list` queues the selected camera with the clip in the Clip
+  boxes. `Export list (N)…` in the top toolbar opens the list. The window is modeless, so you
+  can keep scrubbing to find the next clip.
+- **The window:** a shared Clip (day, start, end; `Take playback clip` copies the tab's),
+  `Add cameras` (any saved recorder → checklist of its cameras → `Add checked`, each with the
+  shared clip), and the list itself. Times are editable per row (`yyyy-MM-dd HH:mm:ss`, or
+  `HH:mm:ss` for the row's day), and `Apply to selected rows` / `Apply to all rows` push the
+  shared clip onto them. `Export all to folder…` asks for one folder.
+- **Running:** one clip at a time, grouped by recorder so each is logged in to and
+  identity-checked once (on-site address first, a wrong on-site answer falls back to the
+  primary, a mismatch skips that recorder's rows as WRONG DEVICE). Status per row.
+- **Names** (`ExportBatch.Plan` in Core) are the single export's
+  (`Camera chN_yyyyMMdd_HHmmss-HHmmss`). When the list spans more than one recorder, the
+  recorder's name goes in front (`Site - Front Door ch1_…`). A clip across midnight carries
+  both dates. The same clip listed twice gets ` (2)`. **Nothing is ever replaced:** a name
+  already in the folder is skipped with a reason, and the rest go ahead.
+- **CLI:** `dvrtool download --channel 2,5,9` (or `1-4`, `1-3,7`) with `--out <folder>` does
+  the same for one recorder: one clip per channel, same names, existing files skipped (`--force`
+  is ignored here), exit 1 if anything failed or was skipped.
+
+**G.711 cameras export without sound.** Hikvision files a camera's G.711 audio under the
+MPEG-audio stream id, ffmpeg probes it as broken MP2 ("Header missing", "sample rate not set"),
+and the MP4 header cannot be written, so every remux of such a camera used to fail and leave
+the `.raw`. `Remux.RemuxAsync` now retries video-only (`-map 0:v:0`, still a stream copy) and
+sets `AudioDropped`, which every front end reports ("no sound"). AAC cameras keep their audio.
+
+Verified live on the lab recorder 2026-12-02: GUI driven through UI Automation (one camera
+added from the Playback tab, two from the checklist, Export all → 3 saved: ch2 + ch5 HEVC+AAC,
+ch9 HEVC without sound); CLI `--channel 1,3,4` saved 3 MP4s and a rerun skipped all three.
+
 ## Verification
 
 `dvrtool footage --channel N [--month yyyy-MM] [--probe "yyyy-MM-dd HH:mm"]` lists the

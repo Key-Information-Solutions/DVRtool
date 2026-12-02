@@ -11,6 +11,12 @@ namespace DVRTool.Core;
 public sealed record RemuxResult(bool Success, string Output)
 {
     public bool RefusedOverwrite { get; init; }
+
+    /// <summary>
+    /// The video was copied but the audio could not be: the file has no sound. Callers say so,
+    /// since a silent export of a camera that records audio is a surprise worth a line.
+    /// </summary>
+    public bool AudioDropped { get; init; }
 }
 
 /// <summary>
@@ -52,8 +58,28 @@ public static partial class Remux
             var untagged = BuildArguments(inputPath, stagingPath, container, videoCodec: null);
             (ok, output) = await RunAsync(untagged, stagingPath, ct);
         }
+        bool audioDropped = false;
         if (!ok)
-            return new RemuxResult(false, output);
+        {
+            // Hikvision files a camera's G.711 audio under the MPEG-audio stream id, so ffmpeg
+            // probes it as broken MP2 ("Header missing", "sample rate not set") and the MP4
+            // header cannot be written. Seen 2026-12-02 on every G.711 camera of the lab
+            // recorder, single export and list alike. The video is what the export is for:
+            // copy it alone rather than fail, and report the silence.
+            TryDelete(stagingPath);
+            var videoOnly = BuildArguments(inputPath, stagingPath, container, videoCodec, videoOnly: true);
+            var (vok, voutput) = await RunAsync(videoOnly, stagingPath, ct);
+            if (!vok && videoOnly.Contains("hvc1") && IsCodecTagRejection(voutput))
+            {
+                TryDelete(stagingPath);
+                (vok, voutput) = await RunAsync(
+                    BuildArguments(inputPath, stagingPath, container, videoCodec: null, videoOnly: true),
+                    stagingPath, ct);
+            }
+            if (!vok)
+                return new RemuxResult(false, output); // the first error says more than the retry's
+            (ok, output, audioDropped) = (true, voutput, true);
+        }
 
         // Re-checked here, not only by the caller before the download: minutes of transfer
         // and remux sit between the two, and a file can land at the destination in that
@@ -79,7 +105,7 @@ public static partial class Remux
                 : new RemuxResult(false,
                     $"remuxed, but could not move {stagingPath} to {outputPath}: {ex.Message}");
         }
-        return new RemuxResult(true, output);
+        return new RemuxResult(true, output) { AudioDropped = audioDropped };
     }
 
     private static RemuxResult RefuseOverwrite(string outputPath) =>
@@ -89,10 +115,14 @@ public static partial class Remux
     /// ffmpeg command line for a stream copy of <paramref name="inputPath"/> into
     /// <paramref name="container"/>.
     /// </summary>
+    /// <param name="videoOnly">Copy the first video stream and nothing else.</param>
     public static IReadOnlyList<string> BuildArguments(string inputPath, string outputPath,
-        RemuxContainer container, string? videoCodec)
+        RemuxContainer container, string? videoCodec, bool videoOnly = false)
     {
-        List<string> args = ["-y", "-loglevel", "error", "-i", inputPath, "-c", "copy"];
+        List<string> args = ["-y", "-loglevel", "error", "-i", inputPath];
+        if (videoOnly)
+            args.AddRange(["-map", "0:v:0"]);
+        args.AddRange(["-c", "copy"]);
         if (container == RemuxContainer.Mp4)
         {
             // ffmpeg tags HEVC in MP4 as "hev1", which QuickTime, iOS and Windows

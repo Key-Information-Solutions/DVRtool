@@ -284,6 +284,9 @@
                             <Separator/>
                             <ToggleButton x:Name="ResultsToggle" Content="Segment list"
                                           Checked="OnResultsToggle" Unchecked="OnResultsToggle"/>
+                            <Separator/>
+                            <Button x:Name="ExportListButton" Content="Export list…" Click="OnOpenExportList"
+                                    ToolTip="Several cameras, one click: the same clip on many cameras, or clips from several recorders, into one folder. Fill it with + Add to list below, or from the window itself."/>
                             <ToolBar.ToolTip>
                                 <TextBlock>
                                     Recorded footage for the selected camera, one day at a time.<LineBreak/>
@@ -335,6 +338,8 @@
                                      KeyDown="OnClipRangeKeyDown" ToolTip="Clip end on this day, HH:mm or HH:mm:ss (24:00 = midnight) — type it, or drag on the timeline"/>
                             <Button Content="⬇ Export clip…" Click="OnExportSelection" Margin="4,0,0,0"
                                     ToolTip="Exports the clip above: the range dragged on the timeline, or typed here"/>
+                            <Button Content="+ Add to list" Click="OnAddToExportList" Margin="4,0,0,0"
+                                    ToolTip="Queue this camera with the clip above in the export list, to export several cameras (from any recorders) in one go"/>
                             <Button Content="⬇ Download segment…" Click="OnDownloadSegment"
                                     ToolTip="The row selected in the segment list"/>
                             <CheckBox x:Name="RemuxCheck" Content="Remux to a playable file"

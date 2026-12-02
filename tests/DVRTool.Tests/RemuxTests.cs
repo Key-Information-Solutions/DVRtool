@@ -234,4 +234,19 @@ public class RemuxTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void BuildArguments_VideoOnly_MapsTheFirstVideoStreamAndStillCopies()
+    {
+        var args = Remux.BuildArguments("in.raw", "out.mp4", RemuxContainer.Mp4, "hevc", videoOnly: true).ToList();
+        int map = args.IndexOf("-map");
+        Assert.True(map > args.IndexOf("in.raw"));
+        Assert.Equal("0:v:0", args[map + 1]);
+        Assert.Equal("copy", args[args.IndexOf("-c") + 1]);
+        Assert.Contains("hvc1", args);
+    }
+
+    [Fact]
+    public void BuildArguments_Default_MapsNothing() =>
+        Assert.DoesNotContain("-map", Remux.BuildArguments("in.raw", "out.mp4", RemuxContainer.Mp4, "hevc"));
 }

@@ -1,0 +1,104 @@
+<Window x:Class="DVRTool.App.ExportListWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Export list" Height="560" Width="980" MinHeight="380" MinWidth="720"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- The shared clip: every camera added from here gets it, and it can be pushed onto rows. -->
+        <GroupBox Grid.Row="0" Header="Clip" Padding="4">
+            <WrapPanel>
+                <DatePicker x:Name="ClipDay" Width="120" VerticalAlignment="Center"
+                            ToolTip="The day of the clip (NVR-local)"/>
+                <TextBox x:Name="ClipStart" Width="70" Margin="6,0,0,0" VerticalAlignment="Center"
+                         FontFamily="Consolas, Segoe UI" ToolTip="Start, HH:mm or HH:mm:ss"/>
+                <TextBlock Text=" → " VerticalAlignment="Center"/>
+                <TextBox x:Name="ClipEnd" Width="70" VerticalAlignment="Center"
+                         FontFamily="Consolas, Segoe UI" ToolTip="End, HH:mm or HH:mm:ss (24:00 = midnight)"/>
+                <Button Content="Take playback clip" Click="OnTakePlaybackClip" Margin="8,0,0,0"
+                        ToolTip="Copy the clip dragged or typed on the Playback tab"/>
+                <Button Content="Apply to selected rows" Click="OnApplyToSelected" Margin="4,0,0,0"
+                        ToolTip="Give the rows selected below this clip (Ctrl/Shift-click to pick several)"/>
+                <Button Content="Apply to all rows" Click="OnApplyToAll" Margin="4,0,0,0"/>
+            </WrapPanel>
+        </GroupBox>
+
+        <!-- Adding cameras: any saved recorder, several channels at once. -->
+        <GroupBox Grid.Row="1" Header="Add cameras" Padding="4" Margin="0,6,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Vertical" Margin="0,0,8,0">
+                    <ComboBox x:Name="RecorderCombo" Width="200" DisplayMemberPath="Name"
+                              SelectionChanged="OnRecorderChanged"/>
+                    <TextBlock x:Name="RecorderHint" Foreground="Gray" Margin="0,4,0,0" Width="200"
+                               TextWrapping="Wrap" Text="Pick a recorder to list its cameras."/>
+                </StackPanel>
+                <ListBox x:Name="CameraChecks" Grid.Column="1" Height="96"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox Content="{Binding Label}" IsChecked="{Binding Checked}"
+                                      Width="180" Margin="2"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                    <Button Content="Add checked" Click="OnAddChecked" Padding="8,2"
+                            ToolTip="One row per checked camera, each with the clip above"/>
+                    <Button Content="Check all" Click="OnCheckAll" Margin="0,4,0,0"/>
+                    <Button Content="Check none" Click="OnCheckNone" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Grid>
+        </GroupBox>
+
+        <DataGrid x:Name="RowsGrid" Grid.Row="2" Margin="0,6,0,0" AutoGenerateColumns="False"
+                  CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Recorder" Binding="{Binding DeviceName, Mode=OneWay}" IsReadOnly="True" Width="150"/>
+                <DataGridTextColumn Header="Ch" Binding="{Binding Channel, Mode=OneWay}" IsReadOnly="True" Width="40"/>
+                <DataGridTextColumn Header="Camera" Binding="{Binding CameraName, Mode=OneWay}" IsReadOnly="True" Width="150"/>
+                <DataGridTextColumn Header="Start (NVR time)" Binding="{Binding StartText, UpdateSourceTrigger=LostFocus}" Width="140"/>
+                <DataGridTextColumn Header="End" Binding="{Binding EndText, UpdateSourceTrigger=LostFocus}" Width="140"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding Status, Mode=OneWay}" IsReadOnly="True" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Grid Grid.Row="3" Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="200"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <ProgressBar x:Name="Progress" Grid.Column="1" Height="14"/>
+        </Grid>
+
+        <DockPanel Grid.Row="4" Margin="0,8,0,0" LastChildFill="False">
+            <Button Content="Remove selected" Click="OnRemoveSelected" DockPanel.Dock="Left"/>
+            <Button Content="Clear" Click="OnClear" DockPanel.Dock="Left" Margin="4,0,0,0"/>
+            <CheckBox x:Name="RemuxCheck" Content="Remux to a playable file (.mp4)" IsChecked="True"
+                      VerticalAlignment="Center" Margin="12,0,0,0" DockPanel.Dock="Left"/>
+            <Button Content="Close" Click="OnCloseClick" DockPanel.Dock="Right" Padding="12,2" Margin="4,0,0,0"/>
+            <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel" DockPanel.Dock="Right"
+                    Padding="12,2" Margin="4,0,0,0" IsEnabled="False"/>
+            <Button x:Name="ExportButton" Content="⬇ Export all to folder…" Click="OnExportAll"
+                    DockPanel.Dock="Right" Padding="12,2" FontWeight="SemiBold"/>
+        </DockPanel>
+    </Grid>
+</Window>

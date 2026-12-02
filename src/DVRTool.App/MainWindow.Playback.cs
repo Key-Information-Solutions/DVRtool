@@ -75,6 +75,7 @@ public partial class MainWindow
 
     private void InitializePlaybackTab()
     {
+        _exportList.CollectionChanged += (_, _) => UpdateExportListButton();
         PlaybackDatePicker.SelectedDate = DateTime.Today;
         PlaybackTimeline.SeekRequested += (_, e) => _ = SeekPlaybackAsync(e.Time);
         PlaybackTimeline.SelectionChanged += (_, _) => UpdatePlaybackSelectionLabel();
@@ -770,4 +771,58 @@ public partial class MainWindow
             client.Vendor, segment.SizeBytes, (path, progress, ct) =>
                 client.DownloadSegmentAsync(segment, path, progress, ct));
     }
+
+    // ----- export list -----
+
+    private readonly System.Collections.ObjectModel.ObservableCollection<ExportRow> _exportList = [];
+    private ExportListWindow? _exportListWindow;
+
+    /// <summary>The Playback tab's clip, committed from the boxes if typed; null when there is none.</summary>
+    private (DateTime Start, DateTime End)? CurrentPlaybackClip()
+    {
+        if (!CommitClipRange())
+            return null;
+        return PlaybackTimeline.Selection is { } sel && sel.End > sel.Start ? (sel.Start, sel.End) : null;
+    }
+
+    private void OnAddToExportList(object sender, RoutedEventArgs e)
+    {
+        if (_currentDevice is not { } device || ChannelList.SelectedItem is not ChannelItem item)
+        {
+            SetStatus("Select a device and channel first.");
+            return;
+        }
+        if (CurrentPlaybackClip() is not { } clip)
+        {
+            SetStatus("Drag across the timeline, or type a start and end, to choose the clip to add.");
+            return;
+        }
+        _exportList.Add(new ExportRow(device, item.Channel.Id, item.Channel.Name, clip.Start, clip.End));
+        UpdateExportListButton();
+        SetStatus($"Added {item.Channel.Name} ({device.Name}) {clip.Start:HH:mm:ss}–{clip.End:HH:mm:ss} " +
+            $"to the export list ({_exportList.Count} clip(s)). Pick another camera and add it, or open Export list….");
+        _exportListWindow?.TakeClip(clip);
+    }
+
+    private void OnOpenExportList(object sender, RoutedEventArgs e)
+    {
+        if (_exportListWindow is { IsLoaded: true } open)
+        {
+            open.Activate();
+            return;
+        }
+        // Owned but modeless: the operator keeps scrubbing playback to find the next clip
+        // while the list is open.
+        _exportListWindow = new ExportListWindow(_exportList,
+            () => _devices.Where(d => !d.IsPanel).ToList(),
+            () => DeviceStore.Save(_devices),
+            CurrentPlaybackClip,
+            RemuxCheck.IsChecked == true)
+        { Owner = this };
+        _exportListWindow.Closed += (_, _) => _exportListWindow = null;
+        _exportListWindow.Show();
+    }
+
+    private void UpdateExportListButton() =>
+        ExportListButton.Content = _exportList.Count == 0 ? "Export list…" : $"Export list ({_exportList.Count})…";
 }

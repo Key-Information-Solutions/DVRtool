@@ -60,7 +60,9 @@ const string Usage = """
       --trust-new-device           accept a device whose serial differs from the pinned
                                    one, and re-pin it (a replaced recorder — not a
                                    mistyped port)
-      --channel <n>                1-based display channel
+      --channel <n>                1-based display channel; `download` also takes a
+                               list (2,5,9 or 1-4): one clip from each into the
+                               folder --out names
       --start / --end              "yyyy-MM-dd HH:mm[:ss]" (NVR-local time)
       --stream <main|sub>          default: main
       --month <yyyy-MM>            `footage`: the month to list (default: this month)
@@ -336,6 +338,10 @@ try
         }
         case "download":
         {
+            // Several channels, one clip: `--channel 2,5,9` (or 1-4) exports each into the
+            // folder --out names, with the single export's names.
+            if (opts.GetValueOrDefault("channel") is { } chText && (chText.Contains(',') || chText.Contains('-')))
+                return await RunMultiDownloadAsync(client, opts, cts.Token);
             int channel = RequireChannel(opts);
             var (start, end) = RequireWindow(opts);
             bool force = opts.ContainsKey("force");
@@ -401,6 +407,8 @@ try
                     return 1;
                 }
                 TryDelete(plan.DownloadPath);
+                if (remux.AudioDropped)
+                    Console.Error.WriteLine("note: the camera's audio could not be copied (ffmpeg could not read it); the video is complete, the file has no sound.");
                 long muxed = new FileInfo(plan.FinalPath).Length;
                 Console.WriteLine($"  {muxed / 1048576.0:F1} MB — saved {plan.FinalPath}");
                 // The operator named this file, so it is never silently renamed — but
@@ -677,6 +685,8 @@ static async Task<int> RunLiveAsync(NvrConnection conn, Vendor vendor,
             return remux.RefusedOverwrite ? 2 : 1;
         }
         TryDelete(plan.DownloadPath);
+        if (remux.AudioDropped)
+            Console.Error.WriteLine("note: the camera's audio could not be copied; the video is complete, the file has no sound.");
         Console.WriteLine(
             $"  {new FileInfo(plan.FinalPath).Length / 1048576.0:F1} MB — saved {plan.FinalPath}");
         if (DownloadPaths.ContainerContradictsName(requestedOut, target))
@@ -1210,6 +1220,93 @@ static async Task<string?> TryGetChannelNameAsync(INvrClient client, int channel
     {
         return null;
     }
+}
+
+static async Task<int> RunMultiDownloadAsync(INvrClient client, Dictionary<string, string> opts,
+    CancellationToken ct)
+{
+    var channels = ExportBatch.ParseChannels(opts.GetValueOrDefault("channel"))
+        ?? throw new ArgumentException("invalid --channel list (use e.g. 2,5,9 or 1-4)");
+    var (start, end) = RequireWindow(opts);
+    string folder = Path.GetFullPath(opts.GetValueOrDefault("out") is { Length: > 0 } o ? o : ".");
+    if (File.Exists(folder))
+        throw new ArgumentException("with several channels, --out names a folder, not a file");
+    Directory.CreateDirectory(folder);
+    if (opts.ContainsKey("force"))
+        Console.Error.WriteLine("note: --force is ignored for several channels; existing files are skipped, never replaced.");
+    if (File.Exists(Path.Combine(folder, ".env")))
+        Console.Error.WriteLine(
+            "warning: a .env (plaintext credentials) sits in the export directory — " +
+            "don't zip it up with the footage.");
+
+    RemuxContainer? container = opts.TryGetValue("remux", out var remuxValue)
+        ? DownloadPaths.ResolveContainer(remuxValue, null)
+        : null;
+
+    var names = new Dictionary<int, string>();
+    try
+    {
+        foreach (var ch in await client.GetChannelsAsync(ct))
+            names[ch.Id] = ch.Name;
+    }
+    catch (NvrException)
+    {
+        // Names are enrichment; the stamp alone still names every file.
+    }
+
+    var requests = channels
+        .Select(c => new ExportRequest(client.Vendor.ToString(), client.Vendor, c, names.GetValueOrDefault(c), start, end))
+        .ToList();
+    var plans = ExportBatch.Plan(requests, folder, container);
+
+    int saved = 0, failed = 0, skipped = 0;
+    foreach (var p in plans)
+    {
+        int channel = p.Request.Channel;
+        if (p.Plan is not { } plan)
+        {
+            Console.Error.WriteLine($"ch{channel}: skipped — {p.Refusal}");
+            skipped++;
+            continue;
+        }
+        Console.WriteLine($"ch{channel}: {start:yyyy-MM-dd HH:mm:ss} → {end:HH:mm:ss} → {Path.GetFileName(plan.FinalPath)}");
+        try
+        {
+            await client.DownloadAsync(channel, start, end, plan.DownloadPath, null, ct);
+            if (!File.Exists(plan.DownloadPath))
+            {
+                Console.Error.WriteLine($"ch{channel}: the NVR sent no data for that window.");
+                failed++;
+                continue;
+            }
+            if (plan.Container is RemuxContainer target)
+            {
+                var remux = await Remux.RemuxAsync(plan.DownloadPath, plan.FinalPath, target, force: false, ct);
+                if (!remux.Success || remux.RefusedOverwrite)
+                {
+                    Console.Error.WriteLine($"ch{channel}: remux failed — the raw download is kept at {plan.DownloadPath}.");
+                    failed++;
+                    continue;
+                }
+                TryDelete(plan.DownloadPath);
+                if (remux.AudioDropped)
+                    Console.Error.WriteLine($"ch{channel}: note: audio could not be copied; the file has no sound.");
+            }
+            Console.WriteLine($"  {new FileInfo(plan.FinalPath).Length / 1048576.0:F1} MB — saved");
+            saved++;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is NvrException or IOException or HttpRequestException)
+        {
+            Console.Error.WriteLine($"ch{channel}: failed — {ex.Message}");
+            failed++;
+        }
+    }
+    Console.WriteLine($"{saved} saved, {failed} failed, {skipped} skipped → {folder}");
+    return failed > 0 || skipped > 0 ? 1 : 0;
 }
 
 static int RequireChannel(Dictionary<string, string> opts)
