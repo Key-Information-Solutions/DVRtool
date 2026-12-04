@@ -77,6 +77,67 @@ public class LiveGridLayoutTests
     }
 
     [Fact]
+    public void PageSizesAreTheThreeSquaresAndNeverPastTheCap()
+    {
+        Assert.Equal([4, 9, 16], LiveGridLayout.PageSizes);
+        Assert.All(LiveGridLayout.PageSizes, s =>
+        {
+            Assert.InRange(s, 1, LiveGridLayout.MaxTilesPerPage);
+            Assert.Equal(LiveGridLayout.Columns(s), LiveGridLayout.Rows(s));
+        });
+    }
+
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(1, 4)]
+    [InlineData(4, 4)]
+    [InlineData(5, 9)]
+    [InlineData(8, 9)]
+    [InlineData(9, 9)]
+    [InlineData(10, 16)]
+    [InlineData(16, 16)]
+    [InlineData(21, 16)]
+    [InlineData(64, 16)]
+    public void FitPageSizeIsTheSmallestThatShowsEveryCamera(int channels, int size)
+    {
+        Assert.Equal(size, LiveGridLayout.FitPageSize(channels));
+    }
+
+    [Fact]
+    public void ASmallerPageSizePagesSooner()
+    {
+        var channels = Enumerable.Range(1, 10).ToList();
+        Assert.Equal(3, LiveGridLayout.PageCount(10, 4));
+        Assert.Equal(2, LiveGridLayout.PageCount(10, 9));
+        Assert.Equal(Enumerable.Range(5, 4), LiveGridLayout.Page(channels, 1, 4));
+        Assert.Equal(Enumerable.Range(9, 2), LiveGridLayout.Page(channels, 2, 4));
+        Assert.Equal(2, LiveGridLayout.ClampPage(7, 10, 4));
+        Assert.Equal("Page 3 / 3 · cameras 9–10 of 10", LiveGridLayout.Describe(2, 10, 4));
+        Assert.Equal("4 camera(s)", LiveGridLayout.Describe(0, 4, 4));
+    }
+
+    [Fact]
+    public void AZeroPageSizeIsClampedNotADivideByZero()
+    {
+        Assert.Equal(5, LiveGridLayout.PageCount(5, 0));
+        Assert.Equal(16, LiveGridLayout.ClampPageSize(99));
+    }
+
+    [Theory]
+    // 4×4 page 2 starts at camera 17; on a 2×2 that is page 5, on a 3×3 page 2 (cameras 10–18).
+    [InlineData(1, 16, 4, 40, 4)]
+    [InlineData(1, 16, 9, 40, 1)]
+    // 2×2 page 4 starts at camera 13, which is on 4×4 page 1.
+    [InlineData(3, 4, 16, 40, 0)]
+    // Clamped to what the channel count allows.
+    [InlineData(9, 4, 9, 21, 2)]
+    [InlineData(0, 16, 4, 0, 0)]
+    public void ResizingKeepsTheFirstCameraOnScreen(int page, int oldSize, int newSize, int channels, int expected)
+    {
+        Assert.Equal(expected, LiveGridLayout.PageAfterResize(page, oldSize, newSize, channels));
+    }
+
+    [Fact]
     public void StartsAreStaggeredButNotVisiblySlow()
     {
         // Sixteen keyframes at once were a 25–34 Mbps burst; a whole page must still be up

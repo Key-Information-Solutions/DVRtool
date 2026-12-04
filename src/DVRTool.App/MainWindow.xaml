@@ -118,7 +118,7 @@
                                 <ToggleButton.ToolTip>
                                     <TextBlock>
                                         Every camera of the selected system at once, sub streams,<LineBreak/>
-                                        up to 16 per page. Double-click a camera to see it full-size<LineBreak/>
+                                        4, 9 or 16 per page (the size picker beside this button). Double-click a camera to see it full-size<LineBreak/>
                                         on its main stream; double-click again (or Esc) to come back.<LineBreak/>
                                         <LineBreak/>
                                         Each tile is a stream slot on the recorder and one TCP<LineBreak/>
@@ -130,6 +130,22 @@
                                     </TextBlock>
                                 </ToggleButton.ToolTip>
                             </ToggleButton>
+                            <ComboBox x:Name="LiveGridSizeCombo" Width="70" Margin="4,0,0,0"
+                                      SelectionChanged="OnLiveGridSizeChanged">
+                                <ComboBoxItem Content="2×2" Tag="4"/>
+                                <ComboBoxItem Content="3×3" Tag="9"/>
+                                <ComboBoxItem Content="4×4" Tag="16" IsSelected="True"/>
+                                <ComboBox.ToolTip>
+                                    <TextBlock>
+                                        How many cameras the grid shows per page: 4, 9 or 16.<LineBreak/>
+                                        <LineBreak/>
+                                        Selecting a recorder picks the smallest size that shows all of<LineBreak/>
+                                        its cameras at once — 2×2 for a 4-channel DVR, 3×3 for an<LineBreak/>
+                                        8-channel NVR, 4×4 (paged) for anything bigger. Change it here<LineBreak/>
+                                        for bigger tiles; the first camera on screen stays on screen.
+                                    </TextBlock>
+                                </ComboBox.ToolTip>
+                            </ComboBox>
                             <Button x:Name="LiveGridPrev" Content="◀" Click="OnLiveGridPrev" IsEnabled="False"
                                     ToolTip="Previous page of cameras"/>
                             <TextBlock x:Name="LiveGridPageLabel" VerticalAlignment="Center" Margin="4,0"/>

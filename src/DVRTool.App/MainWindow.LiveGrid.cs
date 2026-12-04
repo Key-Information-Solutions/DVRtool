@@ -12,7 +12,7 @@ namespace DVRTool.App;
 
 /// <summary>
 /// The Live tab's grid mode: every camera of the selected system at once, sub streams in a
-/// paged 4×4, and a double-click that brings one camera up full-size on its main stream.
+/// paged 2×2, 3×3 or 4×4 (the recorder's fit by default), and a double-click that brings one camera up full-size on its main stream.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -57,6 +57,16 @@ public partial class MainWindow
 {
     private bool _gridMode;
     private int _gridPage;
+
+    /// <summary>
+    /// Cameras per page — 4, 9 or 16, from <see cref="LiveGridSizeCombo"/>. Set to the
+    /// recorder's fit each time a recorder's channels load; the operator's pick holds until
+    /// the next recorder.
+    /// </summary>
+    private int _gridPageSize = LiveGridLayout.MaxTilesPerPage;
+
+    /// <summary>Set while code moves the size picker, so the move is not taken as the operator's.</summary>
+    private bool _settingGridSize;
 
     /// <summary>Bumped on every grid start/stop; async continuations bail out when it moves.</summary>
     private int _gridGen;
@@ -223,7 +233,7 @@ public partial class MainWindow
     private void TurnGridPage(int delta)
     {
         int count = CurrentChannels.Count;
-        int page = LiveGridLayout.ClampPage(_gridPage + delta, count);
+        int page = LiveGridLayout.ClampPage(_gridPage + delta, count, _gridPageSize);
         if (page == _gridPage)
             return;
         _gridPage = page;
@@ -233,15 +243,51 @@ public partial class MainWindow
     private void UpdateGridPageControls()
     {
         int count = _gridMode ? CurrentChannels.Count : 0;
-        int pages = LiveGridLayout.PageCount(count);
+        int pages = LiveGridLayout.PageCount(count, _gridPageSize);
         LiveGridPrev.IsEnabled = _gridMode && _gridPage > 0;
         LiveGridNext.IsEnabled = _gridMode && _gridPage < pages - 1;
-        LiveGridPageLabel.Text = _gridMode ? LiveGridLayout.Describe(_gridPage, count) : "";
+        LiveGridPageLabel.Text = _gridMode ? LiveGridLayout.Describe(_gridPage, count, _gridPageSize) : "";
     }
 
-    /// <summary>Called when a device's channel list has loaded: a grid follows the selection.</summary>
+    /// <summary>The operator picked a page size: re-lay the grid, keeping the first camera on screen.</summary>
+    private void OnLiveGridSizeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_settingGridSize || LiveGridSizeCombo?.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+            !int.TryParse(tag, out int size))
+            return;
+        size = LiveGridLayout.ClampPageSize(size);
+        if (size == _gridPageSize)
+            return;
+        _gridPage = LiveGridLayout.PageAfterResize(_gridPage, _gridPageSize, size, CurrentChannels.Count);
+        _gridPageSize = size;
+        if (_gridMode)
+            _ = StartLiveGridAsync();
+    }
+
+    /// <summary>Moves the size picker to <paramref name="size"/> without restarting anything.</summary>
+    private void SetGridPageSize(int size)
+    {
+        _gridPageSize = LiveGridLayout.ClampPageSize(size);
+        _settingGridSize = true;
+        try
+        {
+            foreach (var item in LiveGridSizeCombo.Items.OfType<ComboBoxItem>())
+                if (item.Tag is string tag && int.TryParse(tag, out int s) && s == _gridPageSize)
+                    LiveGridSizeCombo.SelectedItem = item;
+        }
+        finally
+        {
+            _settingGridSize = false;
+        }
+    }
+
+    /// <summary>
+    /// Called when a device's channel list has loaded: the page size snaps to the size that
+    /// fits this recorder, and a grid follows the selection.
+    /// </summary>
     private void OnChannelsLoadedForLiveGrid()
     {
+        SetGridPageSize(LiveGridLayout.FitPageSize(CurrentChannels.Count));
         if (!_gridMode)
             return;
         _gridPage = 0;
@@ -297,7 +343,7 @@ public partial class MainWindow
         var device = _currentDevice;
         var client = _client;
         var channels = CurrentChannels;
-        _gridPage = LiveGridLayout.ClampPage(_gridPage, channels.Count);
+        _gridPage = LiveGridLayout.ClampPage(_gridPage, channels.Count, _gridPageSize);
         UpdateGridPageControls();
 
         if (device is null || client is null)
@@ -321,7 +367,7 @@ public partial class MainWindow
 
         int gen = ++_gridGen;
         int selection = _selectionGen;
-        var page = LiveGridLayout.Page(channels, _gridPage);
+        var page = LiveGridLayout.Page(channels, _gridPage, _gridPageSize);
         BuildTiles(page);
 
         var startTask = RunGridStartAsync(gen, selection, device, client, transport, page);
@@ -456,8 +502,7 @@ public partial class MainWindow
     private void BuildTiles(IReadOnlyList<Channel> page)
     {
         LiveGridPanel.Children.Clear();
-        LiveGridPanel.Columns = LiveGridLayout.Columns(page.Count);
-        LiveGridPanel.Rows = LiveGridLayout.Rows(page.Count);
+        SetGridShape();
 
         foreach (var channel in page)
         {
@@ -545,6 +590,17 @@ public partial class MainWindow
             _tiles.Add(tile);
             LiveGridPanel.Children.Add(frame);
         }
+    }
+
+    /// <summary>
+    /// Lays the panel out by the page size, not by the cameras on this page: a short last
+    /// page keeps its tiles the size of the pages before it, with empty cells where the
+    /// missing cameras would be — as a recorder's own monitor output does.
+    /// </summary>
+    private void SetGridShape()
+    {
+        LiveGridPanel.Columns = LiveGridLayout.Columns(_gridPageSize);
+        LiveGridPanel.Rows = LiveGridLayout.Rows(_gridPageSize);
     }
 
     /// <summary>
@@ -874,10 +930,7 @@ public partial class MainWindow
             t.View.Content = t.Overlay;
         }
         if (_tiles.Count > 0)
-        {
-            LiveGridPanel.Columns = LiveGridLayout.Columns(_tiles.Count);
-            LiveGridPanel.Rows = LiveGridLayout.Rows(_tiles.Count);
-        }
+            SetGridShape();
         if (_gridMode)
         {
             LiveGridPanel.Visibility = Visibility.Visible;

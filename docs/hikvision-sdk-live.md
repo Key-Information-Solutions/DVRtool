@@ -337,7 +337,7 @@ Against Site C's DS-9632NI-M8 over the WAN (`dvrtool live` + a LibVLC probe harn
 ## 7. Grid view
 
 The Live tab's **Grid** toggle shows every camera of the selected system on sub streams,
-paged at 16, and a double-click on a tile brings that camera up full-size on its main stream
+paged at 4, 9 or 16 (the size picker beside the toggle), and a double-click on a tile brings that camera up full-size on its main stream
 (double-click again or Esc to return). `MainWindow.LiveGrid.cs`, with the arithmetic in
 `LiveGridLayout` (Core, unit-tested). What the measurements decided:
 
@@ -360,6 +360,13 @@ paged at 16, and a double-click on a tile brings that camera up full-size on its
   Direct3D window. It was not pinned further because the answer is the same either way:
   **page at 16**, which is also iVMS-4200's default 4×4. A field laptop hits its own cliff
   earlier; if one does, the page size is the one number to lower.
+- **Page size: 2×2, 3×3 or 4×4, defaulting to the recorder's fit** (2026-12-04,
+  `LiveGridLayout.PageSizes` / `FitPageSize`). Each time a recorder's channels load the picker
+  snaps to the smallest size that shows every camera on one page — 4 channels → 2×2, 8 → 3×3,
+  anything over 9 → 4×4, paged — and the operator's pick then holds until the next recorder.
+  16 stays the ceiling for the reason above. The panel is laid out by the **page size, not
+  the cameras on the page**, so a short last page keeps its tile size and leaves black cells;
+  changing size keeps the first camera on screen (`PageAfterResize`) and restarts the page.
 - **Tiles start 100 ms apart.** Sixteen previews opening in the same instant is sixteen
   keyframes: 25–34 Mbps for a second on a stream that averages 7 Mbps, enough to stall a
   10 Mbps site uplink. Spreading them is invisible to the operator.
