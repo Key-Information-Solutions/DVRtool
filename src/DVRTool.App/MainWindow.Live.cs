@@ -109,10 +109,12 @@ public partial class MainWindow
         {
             LiveTransportRtsp.Content = "RTSP";
             LiveTransportSdk.Content = "SDK";
+            UpdateGetSdkButton(null);
             _liveProbe = null;
             return;
         }
         LiveTransportRtsp.Content = $"RTSP {device.RtspPort}";
+        UpdateGetSdkButton(device);
         LiveTransportSdk.Content = device.VendorKind != Vendor.Hikvision
             ? "SDK (Hikvision only)"
             : SdkRuntime.IsInstalled

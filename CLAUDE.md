@@ -54,7 +54,10 @@ dropdown, and `dvrtool live`). **The Live tab opens every device on Auto** (2026
 ports TCP-probed on device selection so a closed one goes to the back, the route that last
 worked tried first, and a failed route handing over to the next — except a wrong-device answer,
 which stops Auto. SDK is a candidate only for Hikvision on a machine where
-`SdkRuntime.IsInstalled` finds `HCNetSDK.dll` (it ships with iVMS-4200, not with us). Grid and
+`SdkRuntime.IsInstalled` finds a valid 64-bit SDK (`SdkLocator`: iVMS-4200 / HikCentral, or a copy
+DVRTool fetched — never in our MSI; **`dvrtool sdk install` / the Live tab's "Get SDK…" download
+Hikvision's package only when no valid copy exists**, verified against a SHA-256 pinned in
+`SdkPackage.Current` because the DLLs are unsigned; read `docs/hikvision-sdk-install.md`). Grid and
 fisheye use Auto's first route without falling over. The HTTP alternative was probed on all 17 recorders and
 answered 403 on every one, so do not design around `httpPreview`. Read
 `docs/hikvision-sdk-live.md` before touching it — notably: an NVR's **display channel 1 is

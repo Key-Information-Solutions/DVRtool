@@ -102,7 +102,8 @@
                                         <Bold>SDK</Bold> is Hikvision's private protocol, which carries the video back<LineBreak/>
                                         over the same port it logs in on — so it works wherever iVMS-4200<LineBreak/>
                                         works, with nothing forwarded but the SDK port. Hikvision only,<LineBreak/>
-                                        and it needs HCNetSDK.dll (iVMS-4200 or HikCentral installs it).<LineBreak/>
+                                        and it needs HCNetSDK.dll — iVMS-4200 or HikCentral carries it, and on a PC<LineBreak/>
+                                        with neither, "Get SDK…" fetches it from Hikvision.<LineBreak/>
                                         Each viewer uses one of the recorder's stream slots.<LineBreak/>
                                         <LineBreak/>
                                         <Bold>Auto</Bold> (the default) checks which of the two ports answer when the<LineBreak/>
@@ -115,6 +116,10 @@
                                     </TextBlock>
                                 </ComboBox.ToolTip>
                             </ComboBox>
+                            <!-- Shown only for a Hikvision device on a PC with no usable SDK; MainWindow.Sdk.cs. -->
+                            <Button x:Name="LiveGetSdkButton" Content="Get SDK…" Margin="4,0,0,0"
+                                    Visibility="Collapsed" Click="OnGetSdk"
+                                    ToolTip="No usable Hikvision SDK on this PC (no iVMS-4200 / HikCentral). Download Hikvision's Device Network SDK so live video can use the SDK port."/>
                             <Button Content="▶ Play" Click="OnLivePlay" Margin="8,0,0,0"/>
                             <Button Content="⏹ Stop" Click="OnLiveStop"/>
                             <Separator/>

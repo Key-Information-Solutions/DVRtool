@@ -39,6 +39,8 @@ const string Usage = """
                       that works when RTSP is closed
       live-url        Print the RTSP live URI (paste into VLC)
       playback-url    Print the RTSP playback-by-time URI
+      sdk             Is Hikvision's HCNetSDK usable here; fetch it only if not
+                      (see: dvrtool sdk --help)
       update          Check for, download or install a newer DVRTool
                       (see: dvrtool update --help); `dvrtool --version` prints this build
 
@@ -134,8 +136,9 @@ bool isExceptions = command is "exceptions" or "exception";
 bool isIpFilter = command == "ipfilter";
 bool isUsers = command == "users";
 bool isUpdate = command == "update";
+bool isSdk = command == "sdk";
 string groupSubcommand = (isAccess || isStorage || isCamera || isRecording || isConfig ||
-        isUpdate || isUsers || isExceptions || isIpFilter) && args.Length > 1 &&
+        isUpdate || isSdk || isUsers || isExceptions || isIpFilter) && args.Length > 1 &&
         !args[1].StartsWith("--", StringComparison.Ordinal)
     ? args[1].ToLowerInvariant()
     : "";
@@ -145,7 +148,7 @@ Dictionary<string, string> opts;
 try
 {
     opts = ParseOptions(args.Skip(groupSubcommand.Length > 0 ? 2 : 1).ToArray());
-    if (!isUpdate) // `update` talks to no recorder, so device credentials are irrelevant
+    if (!isUpdate && !isSdk) // `update` and `sdk` talk to no recorder, so device credentials are irrelevant
         LoadDotEnv(opts.GetValueOrDefault("env"));
 }
 catch (ArgumentException ex)
@@ -167,6 +170,14 @@ try
     // are dispatched before any INvrClient is built.
     if (isAccess)
         return await AccessCommands.RunAsync(accessSubcommand, opts, cts.Token);
+
+    // `sdk` is about this workstation, not a recorder — no client, no credentials.
+    if (isSdk)
+    {
+        if (SdkCommands.TryRunHelp(groupSubcommand, opts, out int sdkHelpExit))
+            return sdkHelpExit;
+        return await SdkCommands.RunAsync(groupSubcommand, opts, cts.Token);
+    }
 
     // `update` talks to the release channel, not to a recorder — no client, no credentials.
     if (isUpdate)

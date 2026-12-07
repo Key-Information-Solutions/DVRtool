@@ -191,6 +191,12 @@ public static class HcNetSdk
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr LoadLibrary(string lpFileName);
 
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32", SetLastError = true)]
+    public static extern bool SetStdHandle(int nStdHandle, IntPtr hHandle);
+
     [DllImport(Dll)]
     public static extern bool NET_DVR_Init();
 
@@ -399,15 +405,6 @@ public sealed class SdkRuntime : IDisposable
 
     private bool _disposed;
 
-    /// <summary>Directories the SDK is normally installed into on our techs' machines.</summary>
-    private static readonly string[] ProbePaths =
-    [
-        @"C:\Program Files (x86)\HikCentral Lite\Client",
-        @"C:\Program Files\HikCentral Lite\Client",
-        @"C:\Program Files (x86)\iVMS-4200 Site\iVMS-4200 Client\Client",
-        @"C:\Program Files (x86)\iVMS-4200\iVMS-4200 Client\Client",
-    ];
-
     public string SdkDirectory { get; }
 
     private SdkRuntime(string sdkDirectory) => SdkDirectory = sdkDirectory;
@@ -432,14 +429,19 @@ public sealed class SdkRuntime : IDisposable
     /// </remarks>
     public static bool IsInstalled => _installed ??= ProbeInstalled();
 
+    /// <summary>
+    /// Forgets the cached <see cref="IsInstalled"/> answer — called after DVRTool itself has
+    /// just installed the SDK, which is the one mid-session change worth noticing.
+    /// </summary>
+    public static void Refresh() => _installed = null;
+
     private static bool ProbeInstalled()
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             return false;
         if (_loadedFrom is not null)
             return true;
-        string? dir = Environment.GetEnvironmentVariable("OCB_SDK_DIR") ?? ProbeForDirectory();
-        return dir is not null && File.Exists(Path.Combine(dir, "HCNetSDK.dll"));
+        return SdkLocator.Find() is not null;
     }
 
     /// <summary>
@@ -473,10 +475,13 @@ public sealed class SdkRuntime : IDisposable
                 return new SdkRuntime(dir);
             }
 
-            Preload(dir);
+            using (new StdoutToStderr())
+            {
+                Preload(dir);
 
-            if (!HcNetSdk.NET_DVR_Init())
-                throw HcNetSdk.Fail($"NET_DVR_Init failed (SDK directory '{dir}')");
+                if (!HcNetSdk.NET_DVR_Init())
+                    throw HcNetSdk.Fail($"NET_DVR_Init failed (SDK directory '{dir}')");
+            }
 
             // 3s / one attempt: a panel that is not answering should fail fast, and a retry
             // loop against a wrong password is what triggers the device's IP lockout.
@@ -491,24 +496,23 @@ public sealed class SdkRuntime : IDisposable
 
     private static string ResolveDirectory(string? requested)
     {
-        string? dir = requested
-            ?? Environment.GetEnvironmentVariable("OCB_SDK_DIR")
-            ?? ProbeForDirectory();
+        var candidates = SdkLocator.Candidates(requested);
+        if (candidates.FirstOrDefault(c => c.Problem is null) is { } usable)
+            return Path.GetFullPath(usable.Directory);
 
-        if (dir is null)
+        if (candidates.Count == 1 && candidates[0].Source is SdkSource.Requested or SdkSource.Environment)
             throw new NvrException(
-                "Could not find HCNetSDK.dll. Install the Hikvision SDK (or iVMS-4200 / " +
-                "HikCentral Lite, which bundle it) and point --sdk-dir or OCB_SDK_DIR at the " +
-                "folder holding HCNetSDK.dll. Looked in:\n  " + string.Join("\n  ", ProbePaths));
+                $"the SDK folder named by {candidates[0].Origin} ('{candidates[0].Directory}') is not " +
+                $"usable: {candidates[0].Problem}.");
 
-        if (!File.Exists(Path.Combine(dir, "HCNetSDK.dll")))
-            throw new NvrException($"no HCNetSDK.dll in '{dir}'.");
-
-        return Path.GetFullPath(dir);
+        string looked = candidates.Count == 0
+            ? "no Hikvision client or DVRTool-downloaded copy was found."
+            : "Looked at:\n  " + string.Join("\n  ", candidates.Select(c => $"{c.Directory} — {c.Problem}"));
+        throw new NvrException(
+            "Could not find a usable Hikvision SDK (HCNetSDK.dll, 64-bit). Run `dvrtool sdk install` " +
+            "(or \"Get SDK…\" in the GUI) to fetch Hikvision's Device Network SDK, install iVMS-4200 / " +
+            "HikCentral Lite, or point --sdk-dir / OCB_SDK_DIR at a folder holding HCNetSDK.dll. " + looked);
     }
-
-    private static string? ProbeForDirectory() =>
-        ProbePaths.FirstOrDefault(p => File.Exists(Path.Combine(p, "HCNetSDK.dll")));
 
     /// <summary>
     /// Loads HCNetSDK and its plugin set by absolute path.
@@ -569,6 +573,7 @@ public sealed class SdkRuntime : IDisposable
         {
             if (_previewLoaded)
                 return;
+            using var quiet = new StdoutToStderr();
             LoadPlugins(SdkDirectory,
                 Path.Combine("HCNetSDKCom", "HCPreview.dll"),
                 Path.Combine("HCNetSDKCom", "StreamTransClient.dll"),
@@ -593,4 +598,33 @@ public sealed class SdkRuntime : IDisposable
             // process must not print the plugin banners a second time.
         }
     }
+}
+
+/// <summary>
+/// Points the process's standard-output handle at standard error while SDK modules load.
+/// </summary>
+/// <remarks>
+/// HCNetSDK and its plugins link the C runtime statically, and each module's runtime records
+/// the process's stdout handle when the module loads. Their diagnostic chatter — "Load
+/// OpenAL32.dll success!" from older builds, "skip 127.0.0.1 or 0.0.0.0" on every connection
+/// from 6.1.11.40 — therefore lands wherever stdout pointed at that moment. Pointing it at
+/// stderr for just that moment keeps it out of `dvrtool`'s machine-readable stdout for the
+/// life of the process, while DVRTool's own Console.Out keeps the real handle (it is not
+/// opened inside the window). Without a console both handles are null and this does nothing.
+/// </remarks>
+internal readonly struct StdoutToStderr : IDisposable
+{
+    private const int StdOutput = -11;
+    private const int StdError = -12;
+    private readonly IntPtr _saved;
+
+    public StdoutToStderr()
+    {
+        _saved = HcNetSdk.GetStdHandle(StdOutput);
+        IntPtr err = HcNetSdk.GetStdHandle(StdError);
+        if (err != IntPtr.Zero && err != new IntPtr(-1))
+            HcNetSdk.SetStdHandle(StdOutput, err);
+    }
+
+    public void Dispose() => HcNetSdk.SetStdHandle(StdOutput, _saved);
 }
