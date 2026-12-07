@@ -166,8 +166,13 @@ with a `NET_DVR_DEVICEINFO_V30`, so the serial and channel offsets do not move.
    **8000, in the clear**. Measured: one connection to each port during a `--sdk-tls`
    live view. So a site that forwards only 8443 logs in and then fails to start video,
    and `HikvisionLiveStream.Start` says why. The switch is `<streamOverTls>` on
-   `adminAccesses` id 7; DVRTool does not write it. **Not yet verified:** a live view with
-   `streamOverTls` on.
+   `adminAccesses` id 7; DVRTool does not write it. **With it on, the video moves into
+   TLS** — verified 2026-12-07 on the lab recorder, which has been left on: a
+   `--sdk-tls` live view then held two connections to 8443 and none to 8000, and plain
+   8000 live view kept working beside it. The write is a PUT of the id-7 element to
+   `/ISAPI/Security/adminAccesses/7`; the recorder answers 200 with `statusCode 7`
+   "Reboot Required", but the read-back showed `true` and the next preview already used
+   8443 **without a reboot**.
 2. **The certificate is not verified** (`byVerifyMode = 0`). Every recorder's is
    self-signed. The session is encrypted against someone listening on the path; *which*
    device answered is settled as for every other transport, by the serial pin straight
@@ -181,8 +186,8 @@ with a `NET_DVR_DEVICEINFO_V30`, so the serial and channel offsets do not move.
 6.1.11.10 from iVMS-4200): TLS login on 8443 in 0.14 s with the same serial and channel map
 as the plain login; `dvrtool test --sdk-tls` (handshake Tls12); `--sdk-tls --sdk-port 8000`
 reported as the wrong listener without a login; `dvrtool live --sdk-tls` recorded video;
-plain 8000 unchanged. Not exercised: the GUI dialog and Live tab by hand, any customer
-recorder, any panel.
+plain 8000 unchanged; then the same with `streamOverTls` on (point 1). Not exercised: the
+GUI dialog and Live tab by hand, any customer recorder, any panel.
 
 ## 4. Dahua UDP port (37778) — not needed
 
