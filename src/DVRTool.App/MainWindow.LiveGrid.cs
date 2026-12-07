@@ -357,7 +357,10 @@ public partial class MainWindow
             return;
         }
 
-        var transport = SelectedLiveTransport;
+        int selectionBefore = _selectionGen;
+        var transport = await ResolveLiveTransportAsync(device);
+        if (selectionBefore != _selectionGen || !_gridMode || _cleanupStarted)
+            return;
         if (transport == LiveTransport.Sdk && device.VendorKind != Vendor.Hikvision)
         {
             SetStatus("The SDK transport is Hikvision-only. Dahua's private protocol " +

@@ -1,6 +1,7 @@
 using System.Windows;
 using DVRTool.Core;
 using DVRTool.Vendors.HikvisionSdk;
+using DVRTool.Vendors.NxWitness;
 using LibVLCSharp.Shared;
 
 namespace DVRTool.App;
@@ -18,10 +19,10 @@ namespace DVRTool.App;
 /// </para>
 /// <para>
 /// So this is not a fallback bolted onto the RTSP path — on most of the fleet it is the only
-/// transport that works remotely, which is why it is what a Hikvision device is selected on
-/// (<see cref="DefaultLiveTransport"/>) rather than something the operator has to know to
-/// reach for. The SDK route is Hikvision-only and needs <c>HCNetSDK.dll</c> present; both
-/// facts pick the default, and both are still reported when an explicit choice hits them.
+/// transport that works remotely, which is why Auto (<see cref="DefaultLiveTransport"/>) tries
+/// it first rather than leaving it to an operator who knows to reach for it. The SDK route is
+/// Hikvision-only and needs <c>HCNetSDK.dll</c> present; both facts decide whether Auto offers
+/// it, and both are still reported when an explicit choice hits them.
 /// </para>
 /// <para>
 /// Either way the picture goes through the same LibVLC player. The SDK's data callback hands
@@ -35,8 +36,27 @@ public partial class MainWindow
     /// <summary>Live transports, in the order the combo lists them.</summary>
     private enum LiveTransport
     {
-        Rtsp = 0,
-        Sdk = 1,
+        /// <summary>Try every route this device has, best first (<see cref="LiveRoutePlan"/>).</summary>
+        Auto = 0,
+        Rtsp = 1,
+        Sdk = 2,
+    }
+
+    /// <summary>What one attempt at a route came to.</summary>
+    private enum LiveAttempt
+    {
+        /// <summary>The route is carrying the stream.</summary>
+        Playing,
+
+        /// <summary>The route did not work; Auto may try the next one.</summary>
+        Failed,
+
+        /// <summary>
+        /// Stop here, whatever the mode: the operator moved on, a start is already running, or
+        /// the route reached the <i>wrong recorder</i> — a different box answering is a reason
+        /// to stop, never a reason to try the same address another way.
+        /// </summary>
+        Abandoned,
     }
 
     private HikvisionSdkSession? _sdkSession;
@@ -50,23 +70,31 @@ public partial class MainWindow
     private Task? _sdkStartTask;
 
     /// <summary>
-    /// The transport a device gets when it is selected: the route most likely to carry a
-    /// picture, rather than the one that happens to be first in the list.
+    /// The transport a device gets when it is selected: <b>Auto</b>, for every device.
     /// </summary>
     /// <remarks>
-    /// RTSP is the standard route and the field exception — reachable at 3 of our 17
-    /// Hikvision sites against the SDK port's 14 — so an RTSP default meant ▶ Play painted a
-    /// black pane at most recorders and only an operator who already knew about the dropdown
-    /// ever saw video. SDK is therefore the default wherever it can work at all, and the two
-    /// cases below are the ones where it cannot: a non-Hikvision recorder (Dahua's DHNetSDK
-    /// is not implemented and Nx has no SDK port), and a workstation with no HCNetSDK.dll,
-    /// which arrives with iVMS-4200 rather than with DVRTool. Both fall back to RTSP, which
-    /// is then genuinely the only route this install has.
+    /// The previous default was a guess per device — SDK for Hikvision with HCNetSDK.dll, RTSP
+    /// otherwise — right at most sites and a black pane at the rest until an operator who knew
+    /// about the dropdown changed it. Auto makes the same guess first
+    /// (<see cref="LiveRoutePlan"/>) and then checks it: the ports are probed when the device
+    /// is selected, and a route that fails hands over to the next.
     /// </remarks>
-    private static LiveTransport DefaultLiveTransport(SavedDevice device) =>
-        device.VendorKind == Vendor.Hikvision && SdkRuntime.IsInstalled
-            ? LiveTransport.Sdk
-            : LiveTransport.Rtsp;
+    private static LiveTransport DefaultLiveTransport(SavedDevice device) => LiveTransport.Auto;
+
+    /// <summary>The route that last carried a picture, per device <see cref="SavedDevice.Address"/>.</summary>
+    private readonly Dictionary<string, LiveRoute> _liveRouteWorked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The selected device's port probe, started on selection so ▶ Play rarely waits for it.</summary>
+    private (string Address, DateTimeOffset At, Task<IReadOnlyDictionary<LiveRoute, bool?>> Probe)? _liveProbe;
+
+    /// <summary>How long a port probe stands before Play probes again.</summary>
+    private static readonly TimeSpan LiveProbeLifetime = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long Auto waits for an RTSP session before calling the route dead.</summary>
+    private static readonly TimeSpan AutoRtspTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Bumped by every Play and Stop, so an Auto attempt in flight knows it was superseded.</summary>
+    private int _liveAutoGen;
 
     /// <summary>
     /// Points the transport row at this device: the default route selected, and both entries
@@ -76,10 +104,12 @@ public partial class MainWindow
     /// </summary>
     private void UpdateLiveTransportForDevice(SavedDevice? device)
     {
+        LiveTransportAuto.Content = "Auto";
         if (device is null)
         {
             LiveTransportRtsp.Content = "RTSP";
             LiveTransportSdk.Content = "SDK";
+            _liveProbe = null;
             return;
         }
         LiveTransportRtsp.Content = $"RTSP {device.RtspPort}";
@@ -93,12 +123,104 @@ public partial class MainWindow
         // also picking which of its ports is open, and an RTSP choice made for one site is
         // not a statement about the next one.
         LiveTransportCombo.SelectedIndex = (int)DefaultLiveTransport(device);
+
+        // Probe now: by the time the operator has picked a channel and pressed Play the
+        // answer is in, and Auto goes straight to a route whose port is open.
+        StartLiveProbe(device);
     }
 
-    private LiveTransport SelectedLiveTransport =>
-        LiveTransportCombo.SelectedIndex == (int)LiveTransport.Sdk
-            ? LiveTransport.Sdk
-            : LiveTransport.Rtsp;
+    private LiveTransport SelectedLiveTransport => LiveTransportCombo.SelectedIndex switch
+    {
+        (int)LiveTransport.Sdk => LiveTransport.Sdk,
+        (int)LiveTransport.Rtsp => LiveTransport.Rtsp,
+        _ => LiveTransport.Auto,
+    };
+
+    /// <summary>The routes this device can use from this workstation, best first.</summary>
+    private static IReadOnlyList<LiveRoute> LiveRouteCandidates(SavedDevice device) =>
+        LiveRoutePlan.Candidates(device.VendorKind, SdkRuntime.IsInstalled,
+            // The DW Cloud relay is HTTPS only; there is no RTSP to try.
+            rtspAvailable: !(device.VendorKind == Vendor.NxWitness && NxCloudRelay.IsRelayHost(device.Host)));
+
+    private Task<IReadOnlyDictionary<LiveRoute, bool?>> StartLiveProbe(SavedDevice device)
+    {
+        var probe = ProbeLiveRoutesAsync(device, LiveRouteCandidates(device));
+        _liveProbe = (device.Address, DateTimeOffset.UtcNow, probe);
+        return probe;
+    }
+
+    /// <summary>
+    /// TCP-probes each candidate route's port, in parallel, on whichever endpoint the device
+    /// resolves to (an on-site address carries its own ports). A probe that throws is "not
+    /// probed", never "closed".
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<LiveRoute, bool?>> ProbeLiveRoutesAsync(
+        SavedDevice device, IReadOnlyList<LiveRoute> candidates)
+    {
+        var result = new Dictionary<LiveRoute, bool?>();
+        try
+        {
+            // ToConnection may resolve alternates (a TCP probe of its own) — off the UI thread.
+            var conn = await Task.Run(device.ToConnection);
+            var probes = candidates.Select(async route =>
+            {
+                int port = route == LiveRoute.Sdk ? conn.SdkPort : conn.RtspPort;
+                try
+                {
+                    return (route, (bool?)await EndpointResolver.TcpProbeAsync(conn.Host, port,
+                        EndpointResolver.ProbeTimeout, CancellationToken.None));
+                }
+                catch
+                {
+                    return (route, (bool?)null);
+                }
+            }).ToList();
+            foreach (var (route, open) in await Task.WhenAll(probes))
+                result[route] = open;
+        }
+        catch
+        {
+            // No connection to probe from — leave everything unprobed; the attempts will say why.
+        }
+        return result;
+    }
+
+    /// <summary>The order Auto tries this device's routes in, probing first if need be.</summary>
+    private async Task<IReadOnlyList<LiveRoute>> AutoRouteOrderAsync(SavedDevice device)
+    {
+        var candidates = LiveRouteCandidates(device);
+        var probe = _liveProbe is { } p && p.Address == device.Address &&
+                    DateTimeOffset.UtcNow - p.At < LiveProbeLifetime
+            ? p.Probe
+            : StartLiveProbe(device);
+        var reachable = await probe;
+        LiveRoute? lastGood = _liveRouteWorked.TryGetValue(device.Address, out var r) ? r : null;
+        return LiveRoutePlan.Order(candidates, reachable, lastGood);
+    }
+
+    /// <summary>
+    /// What Auto means for the grid and the fisheye, which do not fall over mid-start: the
+    /// first route in Auto's order. An explicit choice passes through unchanged.
+    /// </summary>
+    private async Task<LiveTransport> ResolveLiveTransportAsync(SavedDevice device)
+    {
+        var selected = SelectedLiveTransport;
+        if (selected != LiveTransport.Auto)
+            return selected;
+        var order = await AutoRouteOrderAsync(device);
+        return order.Count > 0 && order[0] == LiveRoute.Sdk ? LiveTransport.Sdk : LiveTransport.Rtsp;
+    }
+
+    private static string RouteName(SavedDevice device, LiveRoute route) =>
+        route == LiveRoute.Sdk ? $"SDK {device.SdkPort}" : $"RTSP {device.RtspPort}";
+
+    /// <summary>Records which route works and shows it in the combo ("Auto: SDK 8000").</summary>
+    private void NoteLiveRouteWorked(SavedDevice device, LiveRoute route)
+    {
+        _liveRouteWorked[device.Address] = route;
+        if (ReferenceEquals(device, _currentDevice))
+            LiveTransportAuto.Content = $"Auto: {RouteName(device, route)}";
+    }
 
     private async void OnLivePlay(object sender, RoutedEventArgs e)
     {
@@ -129,23 +251,139 @@ public partial class MainWindow
         }
 
         var stream = LiveStreamCombo.SelectedIndex == 1 ? StreamType.Sub : StreamType.Main;
-        if (SelectedLiveTransport == LiveTransport.Sdk)
+        int autoGen = ++_liveAutoGen;
+        switch (SelectedLiveTransport)
         {
-            await PlayOverSdkAsync(_currentDevice, item.Channel.Id, stream);
+            case LiveTransport.Sdk:
+                await PlayOverSdkAsync(_currentDevice, item.Channel.Id, stream);
+                return;
+            case LiveTransport.Rtsp:
+                PlayOverRtsp(_currentDevice, item.Channel, stream, out var error);
+                if (error is not null)
+                    SetStatus(error);
+                return;
+            default:
+                await PlayAutoAsync(autoGen, _currentDevice, item.Channel, stream);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Auto: each of the device's routes in <see cref="LiveRoutePlan"/> order until one carries
+    /// the stream. Every failure is kept and reported, so a device where nothing worked says
+    /// what each route answered rather than only the last.
+    /// </summary>
+    /// <remarks>
+    /// "Carries the stream" is the same bar on both routes: the recorder accepted the preview
+    /// (SDK login + start, or the RTSP session reaching Playing). A camera that is offline
+    /// behind a working route is not a transport failure, so it never makes Auto fall over —
+    /// the SDK's own no-video report and the player say that instead.
+    /// </remarks>
+    private async Task PlayAutoAsync(int autoGen, SavedDevice device, Channel channel, StreamType stream)
+    {
+        int selection = _selectionGen;
+        bool Superseded() => autoGen != _liveAutoGen || selection != _selectionGen || _cleanupStarted;
+
+        if (!(_liveProbe is { } p && p.Address == device.Address && p.Probe.IsCompleted))
+            SetStatus($"Auto: checking which of {device.Name}'s ports answer …");
+        var order = await AutoRouteOrderAsync(device);
+        if (Superseded())
+            return;
+        if (order.Count == 0)
+        {
+            SetStatus($"{device.Name}: no live route from here — the SDK route is Hikvision-only " +
+                "and this connection has no RTSP.");
             return;
         }
 
+        var failures = new List<string>();
+        foreach (var route in order)
+        {
+            string name = RouteName(device, route);
+            if (failures.Count > 0)
+                SetStatus($"Auto: {failures[^1]} — trying {name} …");
+
+            LiveAttempt outcome;
+            string? error;
+            if (route == LiveRoute.Sdk)
+            {
+                (outcome, error) = await PlayOverSdkAsync(device, channel.Id, stream);
+            }
+            else
+            {
+                outcome = PlayOverRtsp(device, channel, stream, out error);
+                if (outcome == LiveAttempt.Playing && _livePlayer is { } player)
+                {
+                    // RTSP fails in the player, not in a call — wait to hear which.
+                    bool? connected = await WaitForRtspSessionAsync(player, AutoRtspTimeout);
+                    if (Superseded())
+                        return;
+                    if (connected == false)
+                    {
+                        QueuePlayerStop(player);
+                        outcome = LiveAttempt.Failed;
+                        error = "the recorder did not open the stream";
+                    }
+                    else if (connected is null)
+                    {
+                        // Still connecting at the timeout: leave it running — it is the best
+                        // evidence there is, and tearing it down would only cost the picture.
+                        SetStatus($"Live: channel {channel.Id} ({stream}) over RTSP " +
+                            $"{device.RtspPort} — still connecting after " +
+                            $"{AutoRtspTimeout.TotalSeconds:0} s.");
+                        return;
+                    }
+                }
+            }
+
+            if (Superseded())
+                return;
+            switch (outcome)
+            {
+                case LiveAttempt.Playing:
+                    NoteLiveRouteWorked(device, route);
+                    if (failures.Count > 0)
+                        SetStatus($"Live: channel {channel.Id} ({stream}) over {name} — Auto " +
+                            $"fell over after {string.Join("; ", failures)}.");
+                    return;
+                case LiveAttempt.Abandoned:
+                    return;
+                default:
+                    if (_liveRouteWorked.TryGetValue(device.Address, out var worked) && worked == route)
+                        _liveRouteWorked.Remove(device.Address);
+                    failures.Add($"{name} failed ({Shorten(error ?? "no reason given")})");
+                    break;
+            }
+        }
+        if (ReferenceEquals(device, _currentDevice))
+            LiveTransportAuto.Content = "Auto";
+        SetStatus($"Auto: no route carried the stream — {string.Join("; ", failures)}.");
+    }
+
+    /// <summary>
+    /// Points the single view's player at the channel's RTSP URL. Returns
+    /// <see cref="LiveAttempt.Failed"/> with the reason when the connection has no RTSP at all;
+    /// otherwise whether the session opens is the player's to report.
+    /// </summary>
+    private LiveAttempt PlayOverRtsp(SavedDevice device, Channel channel, StreamType stream, out string? error)
+    {
+        error = null;
+        if (_client is null || _libVlc is null || _livePlayer is null)
+        {
+            error = "Select a device and channel first.";
+            return LiveAttempt.Abandoned;
+        }
         Uri uri;
         try
         {
-            uri = _client.GetLiveUri(item.Channel.Id, stream);
+            uri = _client.GetLiveUri(channel.Id, stream);
         }
         catch (NotSupportedException ex)
         {
             // Nx through the DW Cloud relay: HTTPS only, no RTSP — say so instead of handing
             // LibVLC a URL that can only fail to connect.
-            SetStatus(ex.Message);
-            return;
+            error = ex.Message;
+            return LiveAttempt.Failed;
         }
         using var media = CreateRtspMedia(uri);
         AddLiveDecodeOptions(media);
@@ -154,14 +392,47 @@ public partial class MainWindow
         // carry over onto a different camera.
         ResetLiveZoom();
         _livePlayer.Play(media);
-        _liveLabel = LiveLabel(item.Channel, stream);
+        _liveLabel = LiveLabel(channel, stream);
         UpdateLiveStats();
-        SetStatus($"Live: channel {item.Channel.Id} ({stream}) over RTSP " +
-            $"{_currentDevice.RtspPort}.");
+        SetStatus($"Live: channel {channel.Id} ({stream}) over RTSP {device.RtspPort}.");
+        return LiveAttempt.Playing;
+    }
+
+    /// <summary>
+    /// True once the player reaches Playing (the RTSP session is set up), false on an error or
+    /// an end before that, null if neither happens in time.
+    /// </summary>
+    /// <remarks>
+    /// <c>Stopped</c> is deliberately not watched: the previous stream's Stop runs on a worker
+    /// (<see cref="QueuePlayerStop"/>) and can land after this Play, which would read as this
+    /// session failing.
+    /// </remarks>
+    private static async Task<bool?> WaitForRtspSessionAsync(MediaPlayer player, TimeSpan timeout)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<EventArgs> playing = (_, _) => done.TrySetResult(true);
+        EventHandler<EventArgs> failed = (_, _) => done.TrySetResult(false);
+        player.Playing += playing;
+        player.EncounteredError += failed;
+        player.EndReached += failed;
+        try
+        {
+            if (player.State == VLCState.Playing)
+                return true;
+            var finished = await Task.WhenAny(done.Task, Task.Delay(timeout));
+            return finished == done.Task ? await done.Task : null;
+        }
+        finally
+        {
+            player.Playing -= playing;
+            player.EncounteredError -= failed;
+            player.EndReached -= failed;
+        }
     }
 
     private void OnLiveStop(object sender, RoutedEventArgs e)
     {
+        _liveAutoGen++;
         if (_dewarpMode)
         {
             // The dewarp keeps its last picture, which stays aimable — so this is the stream
@@ -185,21 +456,24 @@ public partial class MainWindow
     /// <summary>
     /// Logs in over the SDK port, starts a preview, and points the existing player at it.
     /// </summary>
-    private async Task PlayOverSdkAsync(SavedDevice device, int channel, StreamType stream)
+    /// <returns>The outcome, and on failure the reason (also already on the status line).</returns>
+    private async Task<(LiveAttempt Outcome, string? Error)> PlayOverSdkAsync(SavedDevice device,
+        int channel, StreamType stream)
     {
         if (device.VendorKind != Vendor.Hikvision)
         {
-            SetStatus(device.VendorKind == Vendor.Dahua
+            string reason = device.VendorKind == Vendor.Dahua
                 ? "The SDK transport is Hikvision-only. Dahua's private protocol " +
                   "(DHNetSDK on 37777) is not implemented — use RTSP."
                 : $"The SDK transport is Hikvision-only. {VendorNames.Display(device.VendorKind)} " +
-                  "has no SDK port; its live video is RTSP on the server port — use RTSP.");
-            return;
+                  "has no SDK port; its live video is RTSP on the server port — use RTSP.";
+            SetStatus(reason);
+            return (LiveAttempt.Failed, reason);
         }
         if (_sdkStartTask is { IsCompleted: false })
         {
             SetStatus("Still starting the previous SDK stream …");
-            return;
+            return (LiveAttempt.Abandoned, null);
         }
 
         // Whatever was playing goes first: the recorder has a finite number of stream slots,
@@ -239,7 +513,7 @@ public partial class MainWindow
                 _livePlayer is null)
             {
                 await Task.Run(session.Dispose);
-                return;
+                return (LiveAttempt.Abandoned, null);
             }
 
             _sdkSession = session;
@@ -259,23 +533,26 @@ public partial class MainWindow
             // A preview the device accepted and then never fed looks exactly like one that is
             // still connecting. Saying so beats leaving the operator watching a black pane.
             _ = ReportSdkFirstFrameAsync(gen, live, channel);
+            return (LiveAttempt.Playing, null);
         }
         catch (DeviceIdentityException ex)
         {
             if (gen != _sdkGen)
-                return;
+                return (LiveAttempt.Abandoned, null);
             SetStatus($"{device.Name}: WRONG DEVICE on the SDK port — not connected.");
             MessageBox.Show(this,
                 ex.Message + "\n\nThe SDK port is a separate forward from the web port, so it " +
                 "can point at a different recorder than the rest of this record does. Nothing " +
                 "was streamed from it.",
                 "DVRTool — wrong device", MessageBoxButton.OK, MessageBoxImage.Error);
+            return (LiveAttempt.Abandoned, null);
         }
         catch (Exception ex)
         {
             if (gen != _sdkGen)
-                return;
+                return (LiveAttempt.Abandoned, null);
             SetStatus($"SDK live view failed: {Shorten(ex.Message)}");
+            return (LiveAttempt.Failed, ex.Message);
         }
         finally
         {

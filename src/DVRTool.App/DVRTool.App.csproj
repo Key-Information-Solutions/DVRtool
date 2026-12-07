@@ -8,7 +8,30 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DVRTool</AssemblyName>
     <RootNamespace>DVRTool.App</RootNamespace>
+    <!-- The app is x64-only (the installer publishes win-x64), so the package's 96 MB of
+         x86 LibVLC was dead weight in every build and in Program Files. -->
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <!-- Precompiled IL for the self-contained publish: a cold launch measured 1.6 s -> 1.2 s
+         to first paint (2026-12-07), for ~10 MB. Publish-only; dev builds still JIT. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
+
+  <!-- LibVLC's plugin cache, so `new LibVLC()` reads one file instead of loading ~320 plugin
+       DLLs on every launch (tools\vlc-plugin-cache.ps1 has the measurements). Built into the
+       build output for dev runs and into the publish folder, which is what the MSI ships. -->
+  <PropertyGroup>
+    <VlcPluginCacheScript>$(MSBuildThisFileDirectory)..\..\tools\vlc-plugin-cache.ps1</VlcPluginCacheScript>
+  </PropertyGroup>
+  <Target Name="VlcPluginCacheBuild" AfterTargets="Build"
+          Inputs="$(OutDir)libvlc\win-x64\libvlccore.dll;$(VlcPluginCacheScript)"
+          Outputs="$(OutDir)libvlc\win-x64\plugins\plugins.dat"
+          Condition="Exists('$(OutDir)libvlc\win-x64\libvlc.dll')">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(VlcPluginCacheScript)&quot; -LibVlcDir &quot;$(OutDir)libvlc\win-x64&quot;" />
+  </Target>
+  <Target Name="VlcPluginCachePublish" AfterTargets="Publish"
+          Condition="Exists('$(PublishDir)libvlc\win-x64\libvlc.dll')">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(VlcPluginCacheScript)&quot; -LibVlcDir &quot;$(PublishDir)libvlc\win-x64&quot;" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="LibVLCSharp.WPF" Version="3.9.3" />

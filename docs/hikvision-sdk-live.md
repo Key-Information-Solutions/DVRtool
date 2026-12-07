@@ -22,12 +22,23 @@ and the traps in the implementation. Read it before touching
   `SDK <port>`), and the CLI has `dvrtool live`, which records to a file. The Live tab also
   has a **Grid** mode — every camera of the system at once on sub streams, 16 per page,
   double-click for the main stream (§7), a **fullscreen** toggle and a **wheel zoom** (§8).
-- **SDK is the default the Live tab opens on** (2026-09-15, `MainWindow.DefaultLiveTransport`),
-  re-derived each time a device is selected. The numbers above are the reason: an RTSP default
-  meant ▶ Play painted a black pane at most of the fleet unless the operator already knew to
-  change a dropdown. It falls back to RTSP for the two cases where the SDK cannot carry video
-  at all — a non-Hikvision recorder, and a machine with no `HCNetSDK.dll` (`SdkRuntime.IsInstalled`,
-  which probes for the DLL without loading it).
+- **The Live tab opens on Auto, which tries SDK first** (2026-12-07; SDK-by-default since
+  2026-09-15). The numbers above are the reason SDK leads: an RTSP default meant ▶ Play painted
+  a black pane at most of the fleet. `LiveRoutePlan` (Core, tested) lists the routes a device
+  can use — SDK only for Hikvision with `HCNetSDK.dll` (`SdkRuntime.IsInstalled`, which probes
+  for the DLL without loading it), RTSP unless the connection is the DW Cloud relay — and orders
+  them: the route that last worked, then ports that answered a TCP probe (run on device
+  selection, 900 ms, on the resolved endpoint), then unprobed, then closed. A closed port moves
+  to the back but stays in the list. Play tries each in turn: an SDK attempt fails on the
+  login/start exception; an RTSP attempt fails on the player's `EncounteredError`/`EndReached`
+  before `Playing` (10 s; still connecting at the timeout is left playing, not failed).
+  **`DeviceIdentityException` stops Auto** — a different box answering is never a reason to
+  try the same address another way. "Carries the stream" means the recorder accepted the
+  preview, so an offline camera behind a working route never triggers a fall-over. The grid and
+  the fisheye take Auto's first route and do not fall over. Verified live 2026-12-07 on KISFL
+  with temporary test records: SDK straight through (0.7 s); SDK port closed → RTSP (0.2 s);
+  SDK port answering but login failing → RTSP after the 5 s SDK timeout; both routes bad → one
+  status line naming both failures.
 - **The wheel zoom is a crop, and VLC's documented crop syntax is wrong.** LibVLC 3.0.21
   parses the documented `WxH+X+Y` window form and then applies it as though it were the
   four-sided *border* form, so a real zoom computes a negative visible size and paints the

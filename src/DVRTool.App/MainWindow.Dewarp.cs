@@ -371,7 +371,10 @@ public partial class MainWindow
             }
             channel = item.Channel.Id;
             stream = LiveStreamCombo.SelectedIndex == 1 ? StreamType.Sub : StreamType.Main;
-            overSdk = SelectedLiveTransport == LiveTransport.Sdk;
+            int selectionBefore = _selectionGen;
+            overSdk = await ResolveLiveTransportAsync(device) == LiveTransport.Sdk;
+            if (selectionBefore != _selectionGen || _cleanupStarted)
+                return;
         }
 
         // Whatever the dewarp itself was playing goes first — a stream slot on the recorder, and

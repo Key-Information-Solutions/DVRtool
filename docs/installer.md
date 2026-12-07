@@ -93,3 +93,12 @@ services) keep their old environment until restarted.
   least the third field for every shipped build, or Windows treats it as the same product.
 - The component GUIDs on the PATH/registry/shortcut components are likewise stable
   on purpose; only new components need new GUIDs.
+- **LibVLC plugin cache** (2026-12-07): the GUI publish writes
+  `libvlc\win-x64\plugins\plugins.dat` (`tools\vlc-plugin-cache.ps1`, run by the
+  `VlcPluginCachePublish` target in `DVRTool.App.csproj`). Without it every launch loads all
+  ~320 plugin DLLs; a cold start measured 10.3 s to first paint without the cache and 1.4 s
+  with it, almost all of the difference AV-scanning those DLLs. The cache is keyed by each
+  plugin's path, size and mtime, and MSI keeps the cabinet's file mtimes, so the one built in
+  the publish folder is still valid once installed. A stale entry just costs that plugin's
+  load, never a failure. Only x64 LibVLC ships (`VlcWindowsX86Enabled=false`, −96 MB), and the
+  GUI publish is ReadyToRun (cold 1.6 s → 1.2 s).

@@ -251,7 +251,7 @@ public static class HcNetSdk
         NET_DVR_NOENOUGHPRI => "insufficient privilege for this account (2)",
         4 => "illegal channel (4)",
         NET_DVR_NETWORK_FAIL_CONNECT =>
-            "cannot connect — device offline, wrong IP, or port 8000 blocked (7)",
+            "cannot connect — device offline, wrong IP, or the SDK port blocked (7)",
         8 => "the device refused the connection (8)",
         10 => "receive timeout (10)",
         // Documented as "wrong data sent to, or returned by, the device". What it means in
