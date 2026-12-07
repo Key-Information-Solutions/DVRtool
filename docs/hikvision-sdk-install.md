@@ -73,5 +73,12 @@ both the 6.1.11.40 download and iVMS's 6.1.11.10; the downloaded build's lines a
   removed; `sdk status` then lists the managed copy first.
 - `dvrtool live` through the downloaded 6.1.11.40 copy: login, channel map (33…) and video.
 
-Not yet exercised: the GUI "Get SDK…" button by hand, door panels through the downloaded copy,
-a PC with no Hikvision client at all.
+## Verified 2026-12-07 (Joshua's home PC, released 1.4.0)
+
+- A PC whose only Hikvision software is a **32-bit iVMS-4200**: its `HCNetSDK.dll` is present but
+  unloadable here, the x64 check rejected it, so the Live tab offered "Get SDK…". The button
+  downloaded and installed the SDK, and live view then played through the downloaded copy. This is
+  the case the PE-machine check exists for: a "file exists" test would have called that PC
+  installed and never offered the download.
+
+Not yet exercised: door panels through the downloaded copy, and a PC with no Hikvision client at all.
