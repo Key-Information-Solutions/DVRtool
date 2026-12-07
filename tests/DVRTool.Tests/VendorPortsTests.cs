@@ -19,6 +19,43 @@ public class VendorPortsTests
     }
 
     [Fact]
+    public void EnhancedSdk_IsItsOwnPort_AndNamedAsTls()
+    {
+        // 8443 is the Enhanced SDK Service's factory port — a separate listener from 8000,
+        // and a number sites also move HTTPS to, which is why it is never inferred.
+        Assert.Equal(8443, VendorPorts.HikvisionSdkTls);
+        Assert.Equal(8443, VendorPorts.HikvisionSdkFor(tls: true));
+        Assert.Equal(8000, VendorPorts.HikvisionSdkFor(tls: false));
+        Assert.Equal("SDK 8443 (TLS)", VendorPorts.DescribeSdk(8443, tls: true));
+        Assert.Equal("SDK 8000", VendorPorts.DescribeSdk(8000, tls: false));
+    }
+
+    [Fact]
+    public void SavedDevice_CarriesSdkTls_ToEveryConnectionItBuilds()
+    {
+        var device = new SavedDevice
+        {
+            Host = "203.0.113.5", SdkPort = 8443, SdkTls = true,
+            AlternateEndpoints = [new DeviceEndpoint { Host = "192.168.1.64", SdkPort = 8000 }],
+        };
+
+        // The flag belongs to the endpoint: the WAN forward is the TLS listener here, the
+        // LAN route is the plain one, and neither answers the other's login.
+        Assert.True(device.ToConnection(device.PrimaryEndpoint).SdkTls);
+        Assert.False(device.ToConnection(device.AlternateEndpoints[0]).SdkTls);
+        Assert.True(device.ToPanelConnection().SdkTls);
+    }
+
+    [Fact]
+    public void SavedDevice_WrittenByAnOlderBuild_IsThePlainListener()
+    {
+        var device = System.Text.Json.JsonSerializer.Deserialize<SavedDevice>(
+            """{"Name":"old","Host":"10.0.0.5","SdkPort":8000}""")!;
+        Assert.False(device.SdkTls);
+        Assert.False(device.ToConnection(device.PrimaryEndpoint).SdkTls);
+    }
+
+    [Fact]
     public void Sdk_IsDahuasTcpPort_ForDahua()
     {
         // 37777, not 8000: Dahua puts DHNetSDK on its own "TCP Port" and nothing answers on

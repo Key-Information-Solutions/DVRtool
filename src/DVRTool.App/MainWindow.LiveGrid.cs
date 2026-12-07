@@ -484,7 +484,7 @@ public partial class MainWindow
         if (Stale())
             return;
         string route = session is not null
-            ? $"over the SDK port {device.SdkPort}"
+            ? $"over the SDK port {device.SdkPort}{(device.SdkTls ? " (TLS login)" : "")}"
             : $"over RTSP {device.RtspPort}";
         _gridStatus = $"Grid: {started} camera(s) live {route}" +
             (skipped > 0 ? $", {skipped} offline" : "") +

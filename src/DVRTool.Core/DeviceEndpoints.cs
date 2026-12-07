@@ -22,6 +22,12 @@ public sealed record DeviceEndpoint
 
     /// <summary>0 on a vendor with no SDK port (Nx), exactly as on <see cref="SavedDevice"/>.</summary>
     public int SdkPort { get; init; } = VendorPorts.HikvisionSdk;
+
+    /// <summary>
+    /// Whether <see cref="SdkPort"/> is the Enhanced SDK (TLS) listener. Per endpoint, because
+    /// a site can forward only the plain port outside while the LAN reaches both.
+    /// </summary>
+    public bool SdkTls { get; init; }
 }
 
 /// <summary>Which of a record's endpoints a connection went to, for the status bar.</summary>
@@ -190,7 +196,7 @@ public sealed class EndpointResolver
     // The primary pin key plus every alternate: an edited record is a different question.
     private static string Key(SavedDevice device) =>
         device.Address + "|" + string.Join(",",
-            device.AlternateEndpoints.Select(e => $"{e.Host}:{e.HttpPort}:{e.RtspPort}:{e.SdkPort}"));
+            device.AlternateEndpoints.Select(e => $"{e.Host}:{e.HttpPort}:{e.RtspPort}:{e.SdkPort}:{(e.SdkTls ? "t" : "p")}"));
 
     /// <summary>The production probe: a TCP connect, nothing sent.</summary>
     public static async Task<bool> TcpProbeAsync(string host, int port, TimeSpan timeout, CancellationToken ct)

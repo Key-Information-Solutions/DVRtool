@@ -367,6 +367,20 @@ public class ConnectivityProbeTests
     }
 
     [Fact]
+    public async Task SdkTls_AgainstAPlainListener_IsWrongService_NotAPass()
+    {
+        // The mistake the TLS box invites: ticking it against the plain SDK port. The port is
+        // open, so a bare TCP check would pass it — and the login would then fail looking
+        // like a bad password.
+        await using var service = new FakeService();
+        var result = await ConnectivityProbe.ProbeSdkAsync(
+            Conn(sdkPort: service.Port) with { SdkTls = true });
+        Assert.Equal(ProbeStatus.WrongService, result.Status);
+        Assert.Equal(ProbeSeverity.Caution, result.Severity);
+        Assert.Contains("TLS handshake", result.Detail);
+    }
+
+    [Fact]
     public async Task Sdk_ClosedPort_IsRefused()
     {
         var result = await ConnectivityProbe.ProbeSdkAsync(Conn(sdkPort: ClosedPort()));

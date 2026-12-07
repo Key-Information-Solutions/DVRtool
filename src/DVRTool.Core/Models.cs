@@ -77,6 +77,19 @@ public static class VendorPorts
     public const int HikvisionSdk = 8000;
 
     /// <summary>
+    /// Hikvision's "Enhanced SDK Service" port: the same private protocol as
+    /// <see cref="HikvisionSdk"/>, inside TLS. A separate listener the recorder can run beside
+    /// the plain one or instead of it; see <c>docs/device-ports.md</c> §3.
+    /// </summary>
+    public const int HikvisionSdkTls = 8443;
+
+    /// <summary>The factory Hikvision SDK port for the plain or the TLS listener.</summary>
+    public static int HikvisionSdkFor(bool tls) => tls ? HikvisionSdkTls : HikvisionSdk;
+
+    /// <summary>"SDK 8000" / "SDK 8443 (TLS)" — how both front ends name the SDK route.</summary>
+    public static string DescribeSdk(int port, bool tls) => tls ? $"SDK {port} (TLS)" : $"SDK {port}";
+
+    /// <summary>
     /// Dahua's "TCP Port": where DHNetSDK answers, and what SmartPSS and DSS connect on.
     /// </summary>
     /// <remarks>
@@ -172,6 +185,18 @@ public sealed record NvrConnection
     /// </para>
     /// </remarks>
     public int SdkPort { get; init; } = VendorPorts.HikvisionSdk;
+
+    /// <summary>
+    /// True when <see cref="SdkPort"/> is Hikvision's Enhanced SDK Service — the private
+    /// protocol inside TLS (factory port 8443) — rather than the plain listener (8000).
+    /// </summary>
+    /// <remarks>
+    /// A flag on the SDK port and nothing to do with <see cref="UseTls"/>, which is the web
+    /// port's HTTPS: a recorder can serve either, both or neither, and 8443 is a number sites
+    /// also move HTTPS to. The two listeners do not sniff the protocol — a plain login sent to
+    /// the TLS port, or the reverse, fails as a transport error.
+    /// </remarks>
+    public bool SdkTls { get; init; }
 
     public required string Username { get; init; }
     public required string Password { get; init; }

@@ -10,6 +10,13 @@ public sealed record AccessPanelConnection
 {
     public required string Host { get; init; }
     public int SdkPort { get; init; } = VendorPorts.HikvisionSdk;
+
+    /// <summary>
+    /// True when <see cref="SdkPort"/> is the panel's Enhanced SDK Service (TLS) listener.
+    /// See <see cref="NvrConnection.SdkTls"/>.
+    /// </summary>
+    public bool SdkTls { get; init; }
+
     public required string Username { get; init; }
     public required string Password { get; init; }
 

@@ -432,7 +432,10 @@ public partial class MainWindow
             ServiceKind.Http => device.UseTls ? null : device.HttpPort,
             ServiceKind.Https => device.UseTls ? device.HttpPort : null,
             ServiceKind.Rtsp => device.RtspPort,
-            ServiceKind.Sdk => VendorPorts.HasSdkPort(device.VendorKind) ? device.SdkPort : null,
+            // The record holds one SDK port: the plain listener's or the Enhanced (TLS) one's.
+            ServiceKind.Sdk => VendorPorts.HasSdkPort(device.VendorKind) && !device.SdkTls
+                ? device.SdkPort : null,
+            ServiceKind.SdkOverTls => device.SdkTls ? device.SdkPort : null,
             _ => null,
         };
         if (recorded is null)

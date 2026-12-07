@@ -54,6 +54,9 @@ const string Usage = """
       --sdk-port <n>               vendor SDK port, or DVR_SDK_PORT (default 8000 on
                                    Hikvision, 37777 on Dahua — changeable from the
                                    recorder, so don't assume it; nx has none)
+      --sdk-tls                    Hikvision: the SDK port is the Enhanced SDK Service
+                                   (the SDK protocol inside TLS), or DVR_SDK_TLS=1.
+                                   Changes the default --sdk-port to 8443.
       --tls                        HTTPS to the NVR (self-signed cert pinned on first use;
                                    always on for nx)
       --expect-serial <s>          refuse to act unless the device answers with this serial
@@ -792,7 +795,7 @@ static async Task<int> RunTestAsync(NvrConnection conn, Vendor vendor, string? e
     string webLabel = $"{(conn.UseTls ? "HTTPS" : "HTTP "),-5} {conn.HttpPort,-5}";
     string rtspLabel = $"{"RTSP",-5} {conn.RtspPort,-5}";
     // Named the way the vendor's own network page names it, matching the desktop dialog.
-    string sdkLabel = $"{(vendor == Vendor.Dahua ? "TCP" : "SDK"),-5} {conn.SdkPort,-5}";
+    string sdkLabel = $"{(vendor == Vendor.Dahua ? "TCP" : conn.SdkTls ? "SDK-S" : "SDK"),-5} {conn.SdkPort,-5}";
 
     var (web, rtsp, sdk) = ConnectivityProbe.StartAll(conn, () => ClientFor(conn, vendor), ct,
         expectSerial, expectSerial is { Length: > 0 } ? "--expect-serial" : null);
@@ -1023,6 +1026,13 @@ static (NvrConnection Conn, Vendor Vendor) BuildConnection(
 
     string user = Require(opts, "user", "DVR_USER");
 
+    // Hikvision only: the Enhanced SDK Service. It moves the default port, because the TLS
+    // listener is a different one from the plain SDK port and neither answers the other's login.
+    bool sdkTls = vendor == Vendor.Hikvision &&
+        (opts.ContainsKey("sdk-tls") || EnvFlag("DVR_SDK_TLS"));
+    if (opts.ContainsKey("sdk-tls") && vendor != Vendor.Hikvision)
+        throw new ArgumentException("--sdk-tls is Hikvision's Enhanced SDK Service; it does not apply to this vendor.");
+
     var conn = new NvrConnection
     {
         Host = host,
@@ -1036,7 +1046,8 @@ static (NvrConnection Conn, Vendor Vendor) BuildConnection(
                 ? ParsePort(sp, "--sdk-port")
                 : Environment.GetEnvironmentVariable("DVR_SDK_PORT") is { Length: > 0 } envSdk
                     ? ParsePort(envSdk, "DVR_SDK_PORT")
-                    : VendorPorts.Sdk(vendor),
+                    : sdkTls ? VendorPorts.HikvisionSdkTls : VendorPorts.Sdk(vendor),
+        SdkTls = sdkTls,
         Username = user,
         Password = GetPassword(opts, user, host, needsPassword),
         UseTls = useTls,
@@ -1044,6 +1055,10 @@ static (NvrConnection Conn, Vendor Vendor) BuildConnection(
 
     return (conn, vendor);
 }
+
+/// <summary>True for an environment switch set to 1 / true / yes.</summary>
+static bool EnvFlag(string name) =>
+    Environment.GetEnvironmentVariable(name)?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
 
 static string Require(Dictionary<string, string> opts, string flag, string envVar)
 {
@@ -1355,7 +1370,7 @@ static Dictionary<string, string> ParseOptions(string[] args)
     // "--remux" still lands here as "" via the lookahead below.
     string[] boolFlags =
     [
-        "with-creds", "tls", "force", "trust-new-device", "dry-run",
+        "with-creds", "tls", "sdk-tls", "force", "trust-new-device", "dry-run",
         // `storage pin` / `storage plan` / `storage set`: valueless by design, and listed
         // here so a following bare word is reported as unexpected rather than swallowed.
         "pin", "unpin", "clear", "ignore-pins",
@@ -1409,10 +1424,10 @@ static void LoadDotEnv(string? explicitPath)
     // inject arbitrary environment variables (inherited by the ffmpeg child).
     string[] allowed =
     [
-        "DVR_HOST", "DVR_USER", "DVR_PASS", "DVR_SDK_PORT", "DVR_SDK_DIR",
+        "DVR_HOST", "DVR_USER", "DVR_PASS", "DVR_SDK_PORT", "DVR_SDK_DIR", "DVR_SDK_TLS",
         // Door-access panels (see AccessCommands). OCB_POLICY = default --policy path for the
         // reconcile/onboard provisioning verbs.
-        "OCB_PANELS", "OCB_USER", "OCB_PASS", "OCB_SDK_PORT", "OCB_SDK_DIR", "OCB_POLICY",
+        "OCB_PANELS", "OCB_USER", "OCB_PASS", "OCB_SDK_PORT", "OCB_SDK_DIR", "OCB_SDK_TLS", "OCB_POLICY",
     ];
     var applied = new List<string>();
     foreach (string raw in File.ReadAllLines(path))

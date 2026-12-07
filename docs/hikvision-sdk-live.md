@@ -59,6 +59,9 @@ and the traps in the implementation. Read it before touching
   firmware it drops a hyphen ISAPI includes, so the pin comparison strips hyphens (§3,
   "Identity"). Verified live.
 - **Hikvision and OEM rebrands only**, Windows x64 only, and it needs `HCNetSDK.dll`.
+- **The SDK port can be the Enhanced SDK (TLS) listener** (2026-12-07, `SdkTls`, usually
+  8443). The login is then encrypted, but the video still comes from the plain SDK port
+  unless the recorder's "stream over TLS" switch is on — see `docs/device-ports.md` §3.
 
 ## 1. Why not the other two routes
 

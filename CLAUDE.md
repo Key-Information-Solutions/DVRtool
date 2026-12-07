@@ -32,8 +32,15 @@ Ed25519 comes from BouncyCastle (the net10.0 BCL has only the ML-DSA composites)
 vendor SDK port is 8000 on Hikvision and **37777** on Dahua (`VendorPorts.Sdk` in
 `DVRTool.Core`, honoured by the GUI Add-NVR dialog, `dvrtool --sdk-port` and `dvrtool test`).
 Read `docs/device-ports.md` before adding or changing a port field: it records why Dahua's UDP
-port and Hikvision's Enhanced SDK port are deliberately absent, and which of the three ports
-each feature actually needs. Note the recorder's SDK port is **load-bearing on Hikvision**
+port is deliberately absent, and which of the three ports each feature actually needs.
+**Hikvision's Enhanced SDK Service** (the SDK protocol inside TLS, 8443) is a flag on the SDK
+port, not a fourth port (2026-12-07, §3): `SdkTls` on `NvrConnection` / `AccessPanelConnection` /
+`SavedDevice` / each `DeviceEndpoint`, `--sdk-tls`, a box beside the SDK port in Add device, and
+one shared `HcNetSdk.Login` (`NET_DVR_Login_V40`, `byHttps = 1`, private mode — never adaptive).
+Never infer it from the port number or from `UseTls`. **A TLS login does not put the video in
+TLS**: with the recorder's `streamOverTls` off (the default) the media connection still goes to
+the plain port, so a site forwarding only 8443 logs in and then cannot start video. The
+certificate is not verified, and no panel has been tested (their 8443 is closed). Note the recorder's SDK port is **load-bearing on Hikvision**
 (live video, below) and pure recon on Dahua; the Access tab's port is a third field again,
 for separate hardware.
 

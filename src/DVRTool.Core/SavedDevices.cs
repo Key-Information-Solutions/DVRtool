@@ -30,6 +30,12 @@ public sealed class SavedDevice
     /// </summary>
     public int SdkPort { get; set; } = VendorPorts.HikvisionSdk;
 
+    /// <summary>
+    /// True when <see cref="SdkPort"/> is Hikvision's Enhanced SDK Service (TLS). Absent from
+    /// records written by older builds, which reads as the plain listener they all used.
+    /// </summary>
+    public bool SdkTls { get; set; }
+
     public bool UseTls { get; set; }
 
     /// <summary>
@@ -126,6 +132,7 @@ public sealed class SavedDevice
         HttpPort = HttpPort,
         RtspPort = RtspPort,
         SdkPort = SdkPort,
+        SdkTls = SdkTls,
     };
 
     /// <summary>Every endpoint in the order they are tried: alternates, then the primary last.</summary>
@@ -152,6 +159,7 @@ public sealed class SavedDevice
         HttpPort = endpoint.HttpPort,
         RtspPort = endpoint.RtspPort,
         SdkPort = endpoint.SdkPort,
+        SdkTls = endpoint.SdkTls,
         Username = Username,
         Password = Password,
         UseTls = UseTls,
@@ -167,6 +175,7 @@ public sealed class SavedDevice
     {
         Host = Host,
         SdkPort = SdkPort,
+        SdkTls = SdkTls,
         Username = Username,
         Password = Password,
     };

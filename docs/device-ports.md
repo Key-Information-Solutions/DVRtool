@@ -10,9 +10,8 @@ live video comes over when RTSP is closed, which on our fleet is most sites. See
 
 This doc exists to answer one recurring question — *"there's a port field on the device I
 don't see in DVRTool, is that a gap?"* — without having to re-derive the answer each time.
-The short version: the SDK port is now vendor-aware, and the two ports that are still
-missing (Dahua UDP, Hikvision Enhanced SDK) are missing on purpose, for reasons that are
-different from each other.
+The short version: the SDK port is now vendor-aware, and Hikvision's Enhanced SDK (TLS)
+port is a flag on it (§3), and the one port still missing (Dahua UDP) is missing on purpose.
 
 ## 0. TL;DR
 
@@ -23,10 +22,9 @@ different from each other.
   one-time correction of saved Dahua entries.
 - **Dahua's UDP port (37778) is not needed.** It serves DHNetSDK's datagram login mode and
   broadcast device discovery. DVRTool drives Dahua over HTTP CGI + RTSP and does neither.
-- **Hikvision's Enhanced SDK port (8443) is not a missing field — it's a missing
-  transport.** Adding the input without the TLS SDK handshake would produce a box that
-  accepts a number and changes nothing. See §3 for what it would actually take, and the
-  one site condition that would force it.
+- **Hikvision's Enhanced SDK port (8443) is an option on the SDK port** (2026-12-07): a
+  TLS flag beside it, `--sdk-tls` in the CLI. It encrypts the login and session; the
+  *video* only when the recorder's own "stream over TLS" switch is on. See §3.
 - **The NVR SDK port is now load-bearing on Hikvision, and still recon on Dahua.** The
   Live tab's SDK transport and `dvrtool live` stream over it — the route that works where
   RTSP is closed. On Dahua nothing dials it, and the port check is exactly what it always
@@ -43,7 +41,7 @@ different from each other.
 | RTSP | 554 | 554 | **Yes** — live view, playback-by-time, and the URL commands. |
 | Vendor SDK | **8000** — "Server Port" (HCNetSDK) | **37777** — "TCP Port" (DHNetSDK) | **Yes** on Hikvision recorders — live view (§2). **No** on Dahua recorders, where the port check only reports it. **Yes** on door panels (§2). |
 | SDK, datagram | — | 37778 — "UDP Port" | **No** — §4. |
-| Enhanced SDK | 8443 — SDK over TLS | — | **No** — §3. |
+| Enhanced SDK | 8443 — SDK over TLS | — | **Yes**, as the SDK port with the TLS flag — §3. |
 
 **Nx Witness / DW Spectrum** (added 2026-09-02) is deliberately not a column: it has one
 port. The media server listens on **7001** and sniffs the protocol, so HTTPS (the REST API,
@@ -63,9 +61,9 @@ installer reading numbers off a recorder's network page should be matching label
 translating them.
 
 Note the **8443 collision** in the Hikvision column. 8443 is both the Enhanced SDK service
-default *and* where our DS-7716NI was moved to serve HTTPS. They cannot both be on it, so
-if the Enhanced SDK is ever implemented it must be a separate field, never inferred from
-the HTTPS port.
+default *and* where our DS-7716NI was moved to serve HTTPS. They cannot both be on it, which
+is why the Enhanced SDK is a flag on the SDK port (§3) and never inferred from the HTTPS
+port. (The lab DS-7716NI today: 443 closed, 8443 = the Enhanced SDK listener.)
 
 ## 2. Who consumes the recorder's SDK port
 
@@ -115,41 +113,76 @@ One thing that did **not** change: `dvrtool test`'s exit code still tracks only 
 RTSP ports. A script gating a download on it should not fail over a port no download
 touches, and SDK live view is not an export.
 
-## 3. Hikvision Enhanced SDK service (8443) — not implemented, and why
+## 3. Hikvision Enhanced SDK service (8443) — an option on the SDK port
+
+**Implemented 2026-12-07.** Until then this section explained why it was missing.
 
 Newer Hikvision firmware exposes two SDK listeners under Network → Advanced → More
-settings:
+settings (`/ISAPI/Security/adminAccesses` ids 4 and 7):
 
-- **SDK Service** — port 8000, the legacy plaintext HCNetSDK listener.
-- **Enhanced SDK Service** — port 8443, the same protocol inside TLS.
+- **SDK Service** (`DEV_MANAGE`) — port 8000, the legacy listener. Only the login is
+  protected (RSA); the session and the video are not in TLS.
+- **Enhanced SDK Service** (`SDK_OVER_TLS`) — port 8443, the same private protocol inside
+  TLS. A secure replacement, not an extension: either can be enabled without the other, and
+  neither answers the other's login.
 
-Both of DVRTool's SDK consumers — `HikvisionAccessClient` for door panels and
-`HikvisionSdkSession` for live video — log in with a plain `NET_DVR_Login_V30` on the
-configured port. Pointing either at 8443 would not work: the enhanced listener expects a TLS
-handshake first, so the login would fail with a transport error, not a helpful one. The work
-is therefore **not a text box**:
+### What DVRTool carries
 
-1. Enable TLS in the SDK before login — `NET_DVR_SetSDKLocalCfg` with the TLS local-config
-   type — which means new P/Invoke surface in `HcNetSdk.cs` (now in
-   `src/DVRTool.Vendors.HikvisionSdk`, shared by both consumers, so this would be done once
-   for both).
-2. Decide the certificate policy. These panels ship self-signed certs; the HTTP side of
-   DVRTool already pins trust-on-first-use into `pins.json`, and the SDK's verification is
-   configured separately from `HttpClient`'s, so this would be a second,
-   differently-shaped pinning story.
-3. Only then add the field, kept distinct from the HTTPS port (see the 8443 collision
-   above).
-4. Re-verify against the three OCB panels, which is where the honest blocker is: all three
-   answer on 8000 today, so there is nothing on site to test an enhanced-port login
-   against, and this code path is one that can lock out an IP on repeated failure.
+One flag, `SdkTls`, on everything that carries an SDK port: `NvrConnection`,
+`AccessPanelConnection`, `SavedDevice` and each `DeviceEndpoint` (per endpoint, because a
+site can forward only one of the two listeners outside while the LAN reaches both). The
+record still holds **one** SDK port; the flag says which listener it is. It is never
+inferred from the port number or from `UseTls` (the 8443 collision above).
 
-**The condition that would force it:** a hardened site that turns *off* the legacy SDK
-service and leaves only the enhanced one. That configuration exists, and on it neither the
-Access tab nor SDK live view degrades — both stop working entirely, with a login failure that
-looks like bad credentials. If a device is ever reachable on 8443 but not 8000, this section
-is the work
-item, and it should be done properly rather than by adding an input that silently does
-nothing.
+- **GUI:** Add/Edit device → **TLS (Enhanced SDK)** beside the SDK port, and a **TLS** box
+  beside the on-site SDK port. Hikvision recorders and door panels only. Ticking it swaps a
+  factory 8000 for 8443 and back, the way *Use HTTPS* swaps 80 and 443; a typed port is
+  left alone. The Live tab names the route `SDK 8443 (TLS)`.
+- **CLI:** `--sdk-tls` (or `DVR_SDK_TLS=1`), default `--sdk-port` 8443; `access … --sdk-tls`
+  (or `OCB_SDK_TLS=1`) for a panel fleet.
+- **Port check:** with the flag set, `ConnectivityProbe.ProbeSdkAsync` does a TLS handshake
+  after the TCP connect. A port that is open but does not answer it is `WrongService`
+  ("not the Enhanced SDK listener"), with its own 3 s deadline — the plain port simply
+  says nothing to a ClientHello, and that must not be reported as a firewall. No login is
+  sent, and the certificate is not judged.
+- **Config tab:** the saved port is compared against `SDK_OVER_TLS` when the flag is set,
+  `DEV_MANAGE` when it is not.
+
+### How the login works
+
+`HcNetSdk.Login` is the one login both SDK consumers call. Plain stays on
+`NET_DVR_Login_V30`, unchanged. TLS is `NET_DVR_Login_V40` with `byHttps = 1` and
+`byLoginMode = 0` (private protocol — never 2/"adaptive", which retries another way on
+failure, and a second attempt is how an account gets locked). The login struct is built
+as a raw 416-byte buffer (x64 offsets: address 0, port 130, user 132, password 196,
+`byLoginMode` 286, `byHttps` 287) and zeroed afterwards. `NET_DVR_DEVICEINFO_V40` begins
+with a `NET_DVR_DEVICEINFO_V30`, so the serial and channel offsets do not move.
+
+### Three things to know before relying on it
+
+1. **A TLS login does not put the video in TLS.** Each preview is its own TCP connection,
+   and the recorder decides where it goes: with `streamOverTls` **false** (the default,
+   and what the lab recorder has) the login is on 8443 and the media connection is to
+   **8000, in the clear**. Measured: one connection to each port during a `--sdk-tls`
+   live view. So a site that forwards only 8443 logs in and then fails to start video,
+   and `HikvisionLiveStream.Start` says why. The switch is `<streamOverTls>` on
+   `adminAccesses` id 7; DVRTool does not write it. **Not yet verified:** a live view with
+   `streamOverTls` on.
+2. **The certificate is not verified** (`byVerifyMode = 0`). Every recorder's is
+   self-signed. The session is encrypted against someone listening on the path; *which*
+   device answered is settled as for every other transport, by the serial pin straight
+   after login — but the password has been sent by then. Pinning the SDK certificate
+   (`NET_SDK_LOCAL_CFG_CERTIFICATION` and its callback) is the follow-up if that matters.
+3. **A panel's label includes its port**, and the label keys its roster, the policy and
+   every card. Moving a saved panel from 8000 to 8443 therefore renames it. No panel has
+   been tested: all three OCB panels have 8443 closed.
+
+**Verified live 2026-12-07** on the lab recorder (DS-7716NI-I4/16P(B), V4.61.030, HCNetSDK
+6.1.11.10 from iVMS-4200): TLS login on 8443 in 0.14 s with the same serial and channel map
+as the plain login; `dvrtool test --sdk-tls` (handshake Tls12); `--sdk-tls --sdk-port 8000`
+reported as the wrong listener without a login; `dvrtool live --sdk-tls` recorded video;
+plain 8000 unchanged. Not exercised: the GUI dialog and Live tab by hand, any customer
+recorder, any panel.
 
 ## 4. Dahua UDP port (37778) — not needed
 

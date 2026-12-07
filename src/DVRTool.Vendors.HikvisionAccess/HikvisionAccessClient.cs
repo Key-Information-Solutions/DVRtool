@@ -69,13 +69,17 @@ public sealed class HikvisionAccessClient : IAccessControlClient
             // Exactly one login attempt, ever. These panels lock out a *source IP* after a
             // handful of failures, and iVMS-4200 usually shares that IP — a retry loop here
             // would lock the incumbent management software out of its own doors.
-            _userId = HcNetSdk.NET_DVR_Login_V30(
-                connection.Host, (ushort)connection.SdkPort,
-                connection.Username, connection.Password, deviceInfo);
+            for (int i = 0; i < 512; i++)
+                Marshal.WriteByte(deviceInfo, i, 0);
+
+            _userId = HcNetSdk.Login(
+                connection.Host, connection.SdkPort,
+                connection.Username, connection.Password, connection.SdkTls, deviceInfo);
 
             if (_userId < 0)
             {
-                var ex = HcNetSdk.Fail($"login to {connection.Label} failed");
+                var ex = HcNetSdk.Fail(
+                    $"login to {connection.Label} failed" + HcNetSdk.TlsLoginHint(connection.SdkTls));
                 _runtime.Dispose();
                 throw ex;
             }

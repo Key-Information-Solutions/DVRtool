@@ -116,19 +116,20 @@ public sealed class HikvisionSdkSession : IDisposable
         IntPtr deviceInfo = Marshal.AllocHGlobal(SdkChannelMap.DeviceInfoBufferSize);
         try
         {
-            // Zeroed first: NET_DVR_Login_V30 does not clear the fields it has no answer for,
+            // Zeroed first: the SDK login does not clear the fields it has no answer for,
             // and reading uninitialised heap as a channel count is how a mapping silently
             // points at the wrong camera.
             for (int i = 0; i < SdkChannelMap.DeviceInfoBufferSize; i++)
                 Marshal.WriteByte(deviceInfo, i, 0);
 
-            userId = HcNetSdk.NET_DVR_Login_V30(
-                connection.Host, (ushort)connection.SdkPort,
-                connection.Username, connection.Password, deviceInfo);
+            userId = HcNetSdk.Login(
+                connection.Host, connection.SdkPort,
+                connection.Username, connection.Password, connection.SdkTls, deviceInfo);
 
             if (userId < 0)
                 throw HcNetSdk.Fail(
-                    $"SDK login to {connection.Host}:{connection.SdkPort} failed");
+                    $"SDK login to {connection.Host}:{connection.SdkPort} failed" +
+                    HcNetSdk.TlsLoginHint(connection.SdkTls));
 
             var raw = new byte[SdkChannelMap.DeviceInfoBufferSize];
             Marshal.Copy(deviceInfo, raw, 0, raw.Length);
@@ -188,7 +189,7 @@ public sealed class HikvisionSdkSession : IDisposable
             capacityBytes, stallTimeout);
         try
         {
-            live.Start(_userId);
+            live.Start(_userId, Connection.SdkTls);
         }
         catch
         {
@@ -277,14 +278,28 @@ public sealed class HikvisionLiveStream : IDisposable
     /// </summary>
     public SdkMediaStream Media => _media;
 
-    internal void Start(int userId)
+    internal void Start(int userId, bool tlsLogin = false)
     {
         var preview = HcNetSdk.NET_DVR_PREVIEW_INFO.ForCallback(SdkChannel, (uint)StreamType);
         _handle = HcNetSdk.NET_DVR_RealPlay_V40(userId, ref preview, _callback, IntPtr.Zero);
         if (_handle < 0)
+        {
+            // Each preview is its own TCP connection, and a TLS login does not decide where it
+            // goes: unless the recorder's "stream over TLS" switch is on, the video still comes
+            // from the PLAIN SDK port (measured on a DS-7716NI, V4.61.030: login on 8443, media
+            // on 8000). A site that forwards only the TLS port therefore logs in and then fails
+            // here with a connect error, which reads like a network fault and is a setting.
+            uint code = HcNetSdk.NET_DVR_GetLastError();
+            string hint = tlsLogin && code is HcNetSdk.NET_DVR_NETWORK_FAIL_CONNECT or 8 or 10
+                ? " — the login went over TLS, but this recorder sends video over its plain " +
+                  "SDK port unless \"stream over TLS\" is enabled beside the Enhanced SDK " +
+                  "Service (Network → Advanced → More settings). Enable that, or make the plain " +
+                  "SDK port reachable too"
+                : "";
             throw HcNetSdk.Fail(
                 $"starting live view on channel {DisplayChannel} (device channel " +
-                $"{SdkChannel}, {StreamType.ToString().ToLowerInvariant()} stream) failed");
+                $"{SdkChannel}, {StreamType.ToString().ToLowerInvariant()} stream) failed{hint}");
+        }
     }
 
     private void OnData(int handle, uint dataType, IntPtr buffer, uint length, IntPtr user)

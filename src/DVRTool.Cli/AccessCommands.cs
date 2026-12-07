@@ -70,6 +70,8 @@ internal static class AccessCommands
           --pass <password>       or OCB_PASS; omit both to be prompted
           --port <n>              default SDK port for entries without one, or
                                   OCB_SDK_PORT (default 8000)
+          --sdk-tls               every panel's port is its Enhanced SDK Service (the SDK
+                                  protocol inside TLS), or OCB_SDK_TLS=1; default port 8443
           --sdk-dir <path>        folder holding HCNetSDK.dll, or OCB_SDK_DIR
           --card <no>             fob number (onboard: the PHYSICAL fob, an input)
           --name <text>           cardholder name; grant/find substring, onboard/offboard
@@ -1155,6 +1157,10 @@ internal sealed record AccessSettings
     internal required string Username { get; init; }
     internal required string Password { get; init; }
     internal required int SdkPort { get; init; }
+
+    /// <summary>Every panel is dialled on its Enhanced SDK (TLS) listener.</summary>
+    internal bool SdkTls { get; init; }
+
     internal string? SdkDirectory { get; init; }
 
     internal static AccessSettings From(Dictionary<string, string> opts)
@@ -1169,7 +1175,9 @@ internal sealed record AccessSettings
 
         // The fleet-wide port is only a default now: each entry may carry its own, because a
         // site can forward several panels through one address.
-        int port = VendorPorts.HikvisionSdk;
+        bool sdkTls = opts.ContainsKey("sdk-tls") ||
+            Environment.GetEnvironmentVariable("OCB_SDK_TLS")?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+        int port = VendorPorts.HikvisionSdkFor(sdkTls);
         string? portText = Opt(opts, "port") ?? Environment.GetEnvironmentVariable("OCB_SDK_PORT");
         if (portText is not null &&
             (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out port) ||
@@ -1208,6 +1216,7 @@ internal sealed record AccessSettings
             Username = user,
             Password = ResolvePassword(opts, user, panels[0].Label),
             SdkPort = port,
+            SdkTls = sdkTls,
             SdkDirectory = Opt(opts, "sdk-dir") ?? Environment.GetEnvironmentVariable("OCB_SDK_DIR"),
         };
     }
@@ -1238,6 +1247,7 @@ internal sealed record AccessSettings
             {
                 Host = panel.Host,
                 SdkPort = panel.SdkPort,
+                SdkTls = SdkTls,
                 Username = Username,
                 Password = Password,
             },

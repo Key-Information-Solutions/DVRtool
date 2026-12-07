@@ -79,7 +79,31 @@
              things, and on a panel it is the only port there is. -->
         <TextBlock x:Name="SdkPortLabel" Grid.Row="6" Grid.Column="0" Text="SDK port"
                    VerticalAlignment="Center"/>
-        <TextBox x:Name="SdkPortBox" Grid.Row="6" Grid.Column="1" Margin="0,3" Text="8000"/>
+        <DockPanel Grid.Row="6" Grid.Column="1" Margin="0,3" LastChildFill="True">
+            <!-- Hikvision only (recorders and panels). A flag on the SDK port, separate from
+                 "Use HTTPS" below: the Enhanced SDK Service is its own listener, 8443 from the
+                 factory, and neither listener answers the other's login. -->
+            <CheckBox x:Name="SdkTlsCheck" DockPanel.Dock="Right" Margin="8,0,0,0"
+                      VerticalAlignment="Center" Content="TLS (Enhanced SDK)"
+                      Checked="OnSdkTlsChanged" Unchecked="OnSdkTlsChanged">
+                <CheckBox.ToolTip>
+                    <TextBlock>
+                        Tick when this port is the device's Enhanced SDK Service — the SDK<LineBreak/>
+                        protocol inside TLS, 8443 from the factory (Network → Advanced → More<LineBreak/>
+                        settings on the recorder). Live view and the Access tab then log in<LineBreak/>
+                        encrypted. Leave it clear for the ordinary SDK port (8000).<LineBreak/>
+                        <LineBreak/>
+                        The two are separate listeners: a plain login sent to the TLS port, or<LineBreak/>
+                        the reverse, fails. Test connection checks which one answers.<LineBreak/>
+                        <LineBreak/>
+                        Video is only encrypted too when the recorder's "stream over TLS" switch<LineBreak/>
+                        is on. With it off, the login is TLS but live video still comes from the<LineBreak/>
+                        plain SDK port — which must then be reachable as well.
+                    </TextBlock>
+                </CheckBox.ToolTip>
+            </CheckBox>
+            <TextBox x:Name="SdkPortBox" Text="8000"/>
+        </DockPanel>
 
         <TextBlock x:Name="SdkPortHint" Grid.Row="7" Grid.Column="1" Margin="0,0,0,4"
                    TextWrapping="Wrap" FontStyle="Italic" Foreground="Gray"/>
@@ -118,6 +142,8 @@
             <TextBox x:Name="OnSiteRtspBox" Width="48"/>
             <TextBlock x:Name="OnSiteSdkLabel" Text="SDK" VerticalAlignment="Center" Margin="8,0,3,0"/>
             <TextBox x:Name="OnSiteSdkBox" Width="48"/>
+            <CheckBox x:Name="OnSiteSdkTlsCheck" Content="TLS" VerticalAlignment="Center" Margin="6,0,0,0"
+                      ToolTip="The on-site SDK port is the Enhanced SDK (TLS) listener — blank port = 8443."/>
         </StackPanel>
 
         <TextBlock Grid.Row="11" Grid.Column="0" Text="Username" VerticalAlignment="Center"/>

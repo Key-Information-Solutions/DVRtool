@@ -115,6 +115,9 @@ public static class ConnectivityProbe
     private static readonly TimeSpan WebTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan TcpTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long an open port gets to answer a TLS ClientHello. A LAN recorder took 0.1 s.</summary>
+    private static readonly TimeSpan TlsHandshakeTimeout = TimeSpan.FromSeconds(3);
+
     /// <summary>
     /// Probes the web, RTSP and SDK ports concurrently. The tasks come back in a fixed
     /// order (web, RTSP, SDK) so a caller can bind each to a UI row before awaiting, and
@@ -331,6 +334,8 @@ public static class ConnectivityProbe
             timeout.CancelAfter(TcpTimeout);
             using var tcp = new TcpClient();
             await tcp.ConnectAsync(conn.Host, conn.SdkPort, timeout.Token);
+            if (conn.SdkTls)
+                return await ProbeSdkTlsAsync(tcp, conn, started, ct);
             return Done(ProbeTarget.SdkPort, conn.SdkPort, ProbeStatus.Listening,
                 "Port open and accepting connections (TCP only — a login is not attempted).", started);
         }
@@ -551,6 +556,50 @@ public static class ConnectivityProbe
                 (ProbeStatus.WrongService, "The service reset the connection."),
             _ => (ProbeStatus.WrongService, Trim(socket.Message, 120)),
         };
+    }
+
+    /// <summary>
+    /// The Enhanced SDK listener is TLS from the first byte, so a handshake separates it from
+    /// the one mistake this setting invites: ticking TLS against the plain SDK port. The
+    /// certificate is not judged — every recorder's is self-signed — and no login is sent.
+    /// </summary>
+    /// <remarks>
+    /// The handshake has its own short deadline, and running out of it is a verdict rather
+    /// than a timeout: the TCP connect already succeeded, so a port that then says nothing to
+    /// a ClientHello is a listener waiting for some other protocol — which is exactly how the
+    /// plain SDK port behaves — not a firewall.
+    /// </remarks>
+    private static async Task<ProbeResult> ProbeSdkTlsAsync(TcpClient tcp, NvrConnection conn,
+        DateTime started, CancellationToken callerCt)
+    {
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        handshake.CancelAfter(TlsHandshakeTimeout);
+        var ct = handshake.Token;
+        try
+        {
+            using var tls = new System.Net.Security.SslStream(tcp.GetStream(), leaveInnerStreamOpen: true);
+            await tls.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+            {
+                TargetHost = conn.Host,
+                RemoteCertificateValidationCallback = (_, _, _, _) => true,
+            }, ct);
+            return Done(ProbeTarget.SdkPort, conn.SdkPort, ProbeStatus.Listening,
+                $"Port open and it answered a TLS handshake ({tls.SslProtocol}) — a login is not attempted.",
+                started);
+        }
+        catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is System.Security.Authentication.AuthenticationException
+            or IOException or OperationCanceledException)
+        {
+            return Done(ProbeTarget.SdkPort, conn.SdkPort, ProbeStatus.WrongService,
+                "Port open, but it did not answer a TLS handshake — this is not the Enhanced SDK " +
+                $"(TLS) listener. The plain SDK port is usually {VendorPorts.HikvisionSdk}; the " +
+                $"Enhanced one is usually {VendorPorts.HikvisionSdkTls} and has to be enabled on the recorder.",
+                started);
+        }
     }
 
     private static ProbeResult Done(

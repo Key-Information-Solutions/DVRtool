@@ -67,6 +67,7 @@ public partial class AddDeviceWindow : Window
         // rewrite the SDK port. Prefilling the stored ports afterwards lets them win — this
         // dialog must never quietly renumber a port an operator already saved.
         TlsCheck.IsChecked = device.UseTls;
+        SdkTlsCheck.IsChecked = device.SdkTls;
         HttpPortBox.Text = device.HttpPort.ToString();
         RtspPortBox.Text = device.RtspPort.ToString();
         SdkPortBox.Text = device.SdkPort.ToString();
@@ -78,6 +79,7 @@ public partial class AddDeviceWindow : Window
             OnSiteHttpBox.Text = onSite.HttpPort.ToString();
             OnSiteRtspBox.Text = onSite.RtspPort.ToString();
             OnSiteSdkBox.Text = onSite.SdkPort > 0 ? onSite.SdkPort.ToString() : "";
+            OnSiteSdkTlsCheck.IsChecked = onSite.SdkTls;
             _extraAlternates = device.AlternateEndpoints.Skip(1).ToList();
         }
         PasswordHint.Visibility = Visibility.Visible;
@@ -162,6 +164,7 @@ public partial class AddDeviceWindow : Window
             VendorCombo.ToolTip = "Door panels are Hikvision/OEM DS-K controllers — " +
                 "the only panel family DVRTool speaks.";
             ShowSdkPortRow(true);
+            ShowSdkTls(true);
             (SdkPortLabel.Text, SdkPortHint.Text) = ("SDK port",
                 "The panel's \"Server Port\" (HCNetSDK) — 8000 from the factory, and the " +
                 "only port these controllers have. Roster reads, identity and the CLI's " +
@@ -218,6 +221,10 @@ public partial class AddDeviceWindow : Window
         Redefault(RtspPortBox, VendorPorts.Rtsp(vendor), others.Select(VendorPorts.Rtsp));
         ShowRtspRow(!relay);
 
+        // The Enhanced SDK Service is Hikvision's. Clearing the box on the way out also puts a
+        // factory 8443 back to 8000, so the vendor's own default can then replace it.
+        ShowSdkTls(vendor == Vendor.Hikvision);
+
         if (!VendorPorts.HasSdkPort(vendor))
         {
             ShowSdkPortRow(false);
@@ -265,6 +272,36 @@ public partial class AddDeviceWindow : Window
         OnSiteSdkBox.Visibility = visibility;
     }
 
+    /// <summary>
+    /// The TLS boxes beside the SDK ports: Hikvision only. Hidden means cleared, so a record
+    /// for another vendor can never carry the flag.
+    /// </summary>
+    private void ShowSdkTls(bool visible)
+    {
+        if (!visible)
+        {
+            SdkTlsCheck.IsChecked = false;
+            OnSiteSdkTlsCheck.IsChecked = false;
+        }
+        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        SdkTlsCheck.Visibility = visibility;
+        OnSiteSdkTlsCheck.Visibility = visibility;
+    }
+
+    /// <summary>
+    /// Swaps the factory port with the box, exactly as "Use HTTPS" does for 80 and 443: the
+    /// TLS listener is a different port, and a number the operator typed is left alone.
+    /// </summary>
+    private void OnSdkTlsChanged(object sender, RoutedEventArgs e)
+    {
+        if (SdkPortBox is null)
+            return;
+        bool tls = SdkTlsCheck.IsChecked == true;
+        string from = VendorPorts.HikvisionSdkFor(!tls).ToString(CultureInfo.InvariantCulture);
+        if (SdkPortBox.Text.Trim() == from)
+            SdkPortBox.Text = VendorPorts.HikvisionSdkFor(tls).ToString(CultureInfo.InvariantCulture);
+    }
+
     /// <summary>The RTSP row disappears for a record that reaches its server through the cloud relay.</summary>
     private void ShowRtspRow(bool visible)
     {
@@ -294,7 +331,9 @@ public partial class AddDeviceWindow : Window
         int webDefault = vendor == Vendor.NxWitness
             ? VendorPorts.NxWitnessServer
             : VendorPorts.Web(vendor, tls);
-        int sdkDefault = VendorPorts.HasSdkPort(vendor) ? VendorPorts.Sdk(vendor) : 0;
+        bool onSiteSdkTls = vendor == Vendor.Hikvision && OnSiteSdkTlsCheck.IsChecked == true;
+        int sdkDefault = !VendorPorts.HasSdkPort(vendor) ? 0
+            : onSiteSdkTls ? VendorPorts.HikvisionSdkTls : VendorPorts.Sdk(vendor);
         if (!PortOr(OnSiteHttpBox, webDefault, out int http) ||
             !PortOr(OnSiteRtspBox, VendorPorts.Rtsp(vendor), out int rtsp) ||
             !PortOr(OnSiteSdkBox, sdkDefault, out int sdk))
@@ -308,6 +347,7 @@ public partial class AddDeviceWindow : Window
             HttpPort = http,
             RtspPort = rtsp,
             SdkPort = VendorPorts.HasSdkPort(vendor) ? sdk : 0,
+            SdkTls = onSiteSdkTls,
         };
     }
 
@@ -383,6 +423,7 @@ public partial class AddDeviceWindow : Window
             HttpPort = httpPort,
             RtspPort = rtspPort,
             SdkPort = sdkPort,
+            SdkTls = vendor == Vendor.Hikvision && SdkTlsCheck.IsChecked == true,
             UseTls = !panel && TlsCheck.IsChecked == true,
             Username = UserBox.Text.Trim(),
             ExpectedOffsetMinutes = expectedOffset,
@@ -543,7 +584,7 @@ public partial class AddDeviceWindow : Window
         // system that was actually tested.
         string sdkLabel = device.VendorKind == Vendor.Dahua
             ? $"TCP {conn.SdkPort}"
-            : $"SDK {conn.SdkPort}";
+            : VendorPorts.DescribeSdk(conn.SdkPort, conn.SdkTls);
         bool hasSdkPort = VendorPorts.HasSdkPort(device.VendorKind);
         // The DW Cloud relay carries HTTPS only, so there is no RTSP port to probe through it.
         bool viaRelay = device.VendorKind == Vendor.NxWitness && NxCloudRelay.IsRelayHost(endpoint.Host);
@@ -583,7 +624,7 @@ public partial class AddDeviceWindow : Window
     private async Task TestPanelAsync(SavedDevice device)
     {
         var conn = device.ToConnection();
-        string sdkLabel = $"SDK {conn.SdkPort}";
+        string sdkLabel = VendorPorts.DescribeSdk(conn.SdkPort, conn.SdkTls);
         TestResults.Children.Clear();
         var row = AddRow(sdkLabel);
 

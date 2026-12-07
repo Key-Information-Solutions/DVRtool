@@ -116,8 +116,8 @@ public partial class MainWindow
         LiveTransportSdk.Content = device.VendorKind != Vendor.Hikvision
             ? "SDK (Hikvision only)"
             : SdkRuntime.IsInstalled
-                ? $"SDK {device.SdkPort}"
-                : $"SDK {device.SdkPort} (not installed)";
+                ? VendorPorts.DescribeSdk(device.SdkPort, device.SdkTls)
+                : $"{VendorPorts.DescribeSdk(device.SdkPort, device.SdkTls)} (not installed)";
 
         // Deliberately re-derived per device rather than remembered: picking a recorder is
         // also picking which of its ports is open, and an RTSP choice made for one site is
@@ -212,7 +212,9 @@ public partial class MainWindow
     }
 
     private static string RouteName(SavedDevice device, LiveRoute route) =>
-        route == LiveRoute.Sdk ? $"SDK {device.SdkPort}" : $"RTSP {device.RtspPort}";
+        route == LiveRoute.Sdk
+            ? VendorPorts.DescribeSdk(device.SdkPort, device.SdkTls)
+            : $"RTSP {device.RtspPort}";
 
     /// <summary>Records which route works and shows it in the combo ("Auto: SDK 8000").</summary>
     private void NoteLiveRouteWorked(SavedDevice device, LiveRoute route)
@@ -528,7 +530,7 @@ public partial class MainWindow
             UpdateLiveStats();
 
             SetStatus($"Live: channel {channel} (device channel {live.SdkChannel}, {stream}) " +
-                $"over the SDK port {device.SdkPort} — no RTSP involved.");
+                $"over the SDK port {device.SdkPort}{(device.SdkTls ? " (TLS login)" : "")} — no RTSP involved.");
 
             // A preview the device accepted and then never fed looks exactly like one that is
             // still connecting. Saying so beats leaving the operator watching a black pane.

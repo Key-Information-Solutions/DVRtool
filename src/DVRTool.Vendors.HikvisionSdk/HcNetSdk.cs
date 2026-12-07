@@ -214,6 +214,100 @@ public static class HcNetSdk
     public static extern int NET_DVR_Login_V30(string sDVRIP, ushort wDVRPort,
         string sUserName, string sPassword, IntPtr lpDeviceInfo);
 
+    /// <summary>
+    /// <c>NET_DVR_Login_V40</c>, taken as raw buffers: <c>NET_DVR_USER_LOGIN_INFO</c> in,
+    /// <c>NET_DVR_DEVICEINFO_V40</c> out. Used only for the TLS login — see <see cref="Login"/>.
+    /// </summary>
+    [DllImport(Dll)]
+    private static extern int NET_DVR_Login_V40(IntPtr pLoginInfo, IntPtr lpDeviceInfo);
+
+    // NET_DVR_USER_LOGIN_INFO on x64, natural alignment. Offsets proven by a live TLS login
+    // to a DS-7716NI-I4/16P(B) on 8443 (2026-12-07): the serial and channel counts came back
+    // identical to the plain login's.
+    private const int LoginInfoSize = 416;
+    private const int LoginAddressOffset = 0, LoginAddressMax = 129;
+    private const int LoginPortOffset = 130;
+    private const int LoginUserOffset = 132, LoginUserMax = 64;
+    private const int LoginPasswordOffset = 196, LoginPasswordMax = 64;
+    private const int LoginModeOffset = 286;   // byLoginMode: 0 private, 1 ISAPI, 2 adaptive
+    private const int LoginHttpsOffset = 287;  // byHttps: 0 tcp, 1 tls, 2 adaptive
+
+    /// <summary>
+    /// One SDK login, over the plain listener or the Enhanced SDK (TLS) one. Returns the user
+    /// id, negative on failure (then <see cref="NET_DVR_GetLastError"/> says why).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <paramref name="deviceInfo"/> must be a zeroed buffer of at least 512 bytes. Either
+    /// path leaves a <c>NET_DVR_DEVICEINFO_V30</c> at its start — <c>NET_DVR_DEVICEINFO_V40</c>
+    /// begins with one — so the serial and channel offsets every caller reads do not move.
+    /// </para>
+    /// <para>
+    /// The plain path stays on <c>NET_DVR_Login_V30</c>, the call every site has been
+    /// verified against. TLS needs <c>NET_DVR_Login_V40</c> with <c>byHttps = 1</c> and
+    /// <c>byLoginMode = 0</c> (private protocol, never "adaptive": an adaptive login that
+    /// fails retries another way, and a second attempt is how an account gets locked).
+    /// </para>
+    /// <para>
+    /// <c>byVerifyMode</c> stays 0: the SDK does not verify the recorder's certificate, which
+    /// is self-signed on every unit. The session is encrypted against anyone listening on the
+    /// path; <em>which</em> device answered is still settled the way it is for every other
+    /// transport — by the serial pin, checked by the caller straight after this returns.
+    /// </para>
+    /// </remarks>
+    public static int Login(string host, int port, string userName, string password, bool tls,
+        IntPtr deviceInfo)
+    {
+        if (!tls)
+            return NET_DVR_Login_V30(host, (ushort)port, userName, password, deviceInfo);
+
+        byte[] address = System.Text.Encoding.UTF8.GetBytes(host);
+        byte[] user = System.Text.Encoding.UTF8.GetBytes(userName);
+        byte[] pass = System.Text.Encoding.UTF8.GetBytes(password);
+        if (address.Length >= LoginAddressMax)
+            throw new NvrException($"host name too long for the SDK ({address.Length} bytes; limit {LoginAddressMax - 1}).");
+        if (user.Length >= LoginUserMax)
+            throw new NvrException($"user name too long for the SDK ({user.Length} bytes; limit {LoginUserMax - 1}).");
+        if (pass.Length >= LoginPasswordMax)
+            throw new NvrException($"password too long for the SDK ({pass.Length} bytes; limit {LoginPasswordMax - 1}).");
+
+        IntPtr login = Marshal.AllocHGlobal(LoginInfoSize);
+        try
+        {
+            Zero(login, LoginInfoSize);
+            Marshal.Copy(address, 0, login + LoginAddressOffset, address.Length);
+            Marshal.WriteInt16(login, LoginPortOffset, unchecked((short)(ushort)port));
+            Marshal.Copy(user, 0, login + LoginUserOffset, user.Length);
+            Marshal.Copy(pass, 0, login + LoginPasswordOffset, pass.Length);
+            Marshal.WriteByte(login, LoginModeOffset, 0);
+            Marshal.WriteByte(login, LoginHttpsOffset, 1);
+            // cbLoginResult / bUseAsynLogin stay zero: a synchronous login, one attempt.
+            return NET_DVR_Login_V40(login, deviceInfo);
+        }
+        finally
+        {
+            // The password was sitting in this buffer in the clear.
+            Zero(login, LoginInfoSize);
+            Marshal.FreeHGlobal(login);
+            Array.Clear(pass);
+        }
+    }
+
+    private static void Zero(IntPtr buffer, int length)
+    {
+        for (int i = 0; i < length; i++)
+            Marshal.WriteByte(buffer, i, 0);
+    }
+
+    /// <summary>
+    /// What to add to a failed-login message when the attempt was over TLS: the likeliest
+    /// cause is not the password.
+    /// </summary>
+    public static string TlsLoginHint(bool tls) => tls
+        ? " (Enhanced SDK / TLS login — check that the recorder's Enhanced SDK Service is " +
+          "enabled and that this is its port, not the plain SDK port or the HTTPS port)"
+        : "";
+
     [DllImport(Dll)]
     public static extern bool NET_DVR_Logout(int lUserID);
 
