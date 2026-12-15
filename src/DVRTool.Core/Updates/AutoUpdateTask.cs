@@ -210,6 +210,8 @@ public static class AutoUpdateTask
     }
 
     // Task Scheduler reports "never" as 1899-12-30 (the OLE zero date).
-    private static DateTime? Date(DateTime d) => d.Year < 1990 ? null : d;
+    // Task Scheduler reports "never" as a date: 1899-12-30 from the COM zero, and
+    // 1999-11-30 for a task that has not run yet (seen live, 2026-12-15).
+    private static DateTime? Date(DateTime d) => d.Year < 2000 ? null : d;
 #pragma warning restore CA1416
 }

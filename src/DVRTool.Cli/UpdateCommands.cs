@@ -356,7 +356,9 @@ internal static class UpdateCommands
     private static int AutoStatus(bool json)
     {
         var policy = UpdatePolicy.Read();
-        var state = AutoUpdateState.Read();
+        // Shown as the next run will see it: a mark left by an update that has since landed
+        // (or been overtaken by a newer install) is history, not something still pending.
+        var state = AutoUpdateState.Read().Housekeep(ProductVersion.Current, DateTimeOffset.UtcNow, out _);
         var task = AutoUpdateTask.Query();
         if (json)
         {
@@ -390,7 +392,9 @@ internal static class UpdateCommands
         else
         {
             Console.WriteLine($"Scheduled task:     \"{AutoUpdateTask.TaskName}\" {(task.Enabled ? "enabled" : "DISABLED")}");
-            Console.WriteLine($"  last run:         {Stamp(task.LastRunTime)} (result 0x{task.LastTaskResult:X})");
+            Console.WriteLine(task.LastRunTime is null
+                ? "  last run:         never"
+                : $"  last run:         {Stamp(task.LastRunTime)} (result 0x{task.LastTaskResult:X})");
             Console.WriteLine($"  next run:         {Stamp(task.NextRunTime)}");
             if (task.Command is { } cmd)
                 Console.WriteLine($"  runs:             {cmd}");

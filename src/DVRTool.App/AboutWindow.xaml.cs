@@ -39,7 +39,8 @@ public partial class AboutWindow : Window
 
     private void ShowState(string? note)
     {
-        var state = AutoUpdateState.Read();
+        // As the next background run will see it: an update that has since landed is not pending.
+        var state = AutoUpdateState.Read().Housekeep(ProductVersion.Current, DateTimeOffset.UtcNow, out _);
         AutoBox.IsChecked = state.Auto;
         if (_policy.DisabledReason is { } reason)
         {
