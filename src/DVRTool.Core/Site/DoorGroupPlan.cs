@@ -171,6 +171,18 @@ public sealed record DoorGroupPlan
                     .SelectMany(r => r.Cards)
                     .FirstOrDefault(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == key &&
                                          c.ValidUntil is { } end && end > now);
+                // The same fob, live nowhere, with a window that has already ended somewhere:
+                // somebody set this fob to end. Issuing it afresh on a panel that does not
+                // hold it would renew, as a side effect, access that was deliberately bounded
+                // — and leave it opening one building and not the other.
+                var ended = sibling is not null
+                    ? null
+                    : read.Values
+                        .SelectMany(r => r.Cards)
+                        .Where(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == key &&
+                                    c.ValidUntil is { } end && end <= now)
+                        .OrderByDescending(c => c.ValidUntil)
+                        .FirstOrDefault();
 
                 foreach (var (panelId, result) in read.OrderBy(r => site.Panel(r.Key)?.DisplayName,
                              StringComparer.OrdinalIgnoreCase))
@@ -210,6 +222,14 @@ public sealed record DoorGroupPlan
                         changes.Add(new DoorChange(person.Id, person.Name, fob, panelId, result.PanelHost,
                             panel.DisplayName, DoorChangeKind.ChangeDoors, current, wanted,
                             card! with { Doors = wanted, Valid = true }));
+                        continue;
+                    }
+
+                    if (ended is not null)
+                    {
+                        notes.Add($"{person.Name}'s fob {fob} was not issued on {panel.DisplayName}: it " +
+                                  $"ended on {ended.ValidUntil:yyyy-MM-dd} on another panel and was left " +
+                                  "alone — change its end date on that panel first.");
                         continue;
                     }
 

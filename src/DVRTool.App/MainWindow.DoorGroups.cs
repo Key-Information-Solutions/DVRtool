@@ -516,12 +516,19 @@ public partial class MainWindow
                 throw new SiteDataException("That group no longer exists — it was deleted on another computer.");
             // "New person" must never rename somebody: a fob that is already a person's is
             // that person, whatever was typed in the name box.
-            if (site.PersonForFob(fob) is { } holder &&
-                !string.Equals(holder.Name.Trim(), name, StringComparison.CurrentCultureIgnoreCase))
-                throw new SiteDataException(
-                    $"Fob {fob} already belongs to {holder.Name}.\n\nUse Add people… to put them in this group, " +
-                    "or Set name… on the Door codes & fobs page if the name is wrong.");
-            site = site.WithFobName(fob, name, source: "manual");
+            if (site.PersonForFob(fob) is { } holder)
+            {
+                if (!string.Equals(holder.Name.Trim(), name, StringComparison.CurrentCultureIgnoreCase))
+                    throw new SiteDataException(
+                        $"Fob {fob} already belongs to {holder.Name}.\n\nUse Add people… to put them in this group, " +
+                        "or Set name… on the Door codes & fobs page if the name is wrong.");
+                // The same person, typed with different capitals: they join the group and
+                // their name stays exactly as it was.
+            }
+            else
+            {
+                site = site.WithFobName(fob, name, source: "manual");
+            }
             var person = site.PersonForFob(fob)!;
             return person.GroupIds.Contains(id)
                 ? site
@@ -875,7 +882,9 @@ public partial class MainWindow
                             }
                             else if (change.Kind == DoorChangeKind.Revoke)
                             {
-                                await client.RevokeCardAsync(change.Fob, ct);
+                                // By the number exactly as the panel holds it: the site's
+                                // copy may carry leading zeros the panel does not.
+                                await client.RevokeCardAsync(before!.CardNo, ct);
                                 var after = await client.GetCardAsync(change.Fob, ct);
                                 bool gone = after is null || !after.Valid;
                                 outcomes.Add(new ApplyOutcome(change, gone, gone

@@ -151,8 +151,9 @@ different.
 * **A panel that could not be read gets no write** — no grant and no revoke — and is named as
   PARTIAL. "In step" is never concluded from a failed read. A panel with doors in a group that is
   not saved on this computer is reported the same way.
-* **A fob whose end date has passed is reported and left alone.** Renewing access somebody set to end
-  is a decision, not a side effect.
+* **A fob whose end date has passed is reported and left alone** — and, when it is live on no panel,
+  it is not issued afresh on a panel that does not hold it. Renewing access somebody set to end is a
+  decision, not a side effect.
 * **A new card copies its validity window from the same fob on another panel**, so a person's fob
   ends on the same day everywhere; with none to copy it runs ten years from now
   (`AccessProvisioner.DefaultValidity`). An existing card is written back as it was read, with only

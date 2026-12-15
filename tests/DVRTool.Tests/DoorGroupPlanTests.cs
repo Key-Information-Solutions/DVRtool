@@ -256,6 +256,22 @@ public class DoorGroupPlanTests
     }
 
     [Fact]
+    public void A_fob_that_has_ended_on_one_panel_is_not_issued_afresh_on_another()
+    {
+        // Ada's fob ended yesterday on the front building; the warehouse does not hold it.
+        var expired = Card("1001", 1, 2) with { ValidUntil = Now.AddDays(-1) };
+        var roster = Roster(Panel(PanelA, "10.0.0.221", expired), Panel(PanelB, "10.0.0.222"));
+        var (site, _) = Site(roster);
+
+        var plan = DoorGroupPlan.For(site, roster, Now);
+
+        // Renewing access somebody set to end is a decision, never a side effect of Apply.
+        Assert.Empty(plan.Changes);
+        Assert.Contains(plan.Notes, n => n.Contains("Front building") && n.Contains("left alone"));
+        Assert.Contains(plan.Notes, n => n.Contains("not issued on Warehouse"));
+    }
+
+    [Fact]
     public void A_group_member_with_no_fob_is_listed_rather_than_skipped_in_silence()
     {
         var roster = Roster(Panel(PanelA, "10.0.0.221"), Panel(PanelB, "10.0.0.222"));
