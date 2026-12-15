@@ -28,6 +28,31 @@
          a hand-run msiexec, and older installed clients that predate the flag.
          docs/updates.md, docs/installer.md. -->
     <Property Id="MSIFASTINSTALL" Value="1" Secure="yes" />
+    <!-- Public property: AUTOUPDATE=1 turns on background automatic updates (a SYSTEM scheduled
+         task installs signed releases while DVRTool is closed), AUTOUPDATE=0 turns them off,
+         unset leaves the machine's choice alone (and refreshes the task when it is on).
+         Deliberately no default: an upgrade the task itself starts passes nothing.
+         docs/updates.md "Automatic updates". -->
+    <Property Id="AUTOUPDATE" Secure="yes" />
+
+    <!-- Installer hooks into the CLI (src/DVRTool.Cli/SetupCommands.cs), run as SYSTEM.
+         post-install runs after WriteRegistryValues (so it sees this install's InstallDir,
+         CliExe and the UPDATES policy) on install, upgrade and repair; pre-uninstall only on a
+         real uninstall, before RemoveRegistryValues so the MSI still tidies its own key after
+         ours are gone. Both always exit 0 and are Return="ignore": they must never fail an
+         install. -->
+    <CustomAction Id="DvrToolSetupPostInstall" Directory="CliFolder"
+                  ExeCommand="&quot;[CliFolder]dvrtool.exe&quot; setup post-install --auto-update &quot;[AUTOUPDATE]&quot;"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="DvrToolSetupPreUninstall" Directory="CliFolder"
+                  ExeCommand="&quot;[CliFolder]dvrtool.exe&quot; setup pre-uninstall"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="DvrToolSetupPostInstall" After="WriteRegistryValues"
+              Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="DvrToolSetupPreUninstall" Before="RemoveRegistryValues"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="DVRTool">

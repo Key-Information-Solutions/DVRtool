@@ -1,0 +1,42 @@
+<Window x:Class="DVRTool.App.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About DVRTool" Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel Margin="14">
+        <TextBlock x:Name="Headline" FontWeight="Bold" FontSize="14"/>
+        <TextBlock Text="Key Information Solutions" Foreground="#444"/>
+        <Grid Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+                <RowDefinition/>
+                <RowDefinition/>
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="Installed at:" Margin="0,0,10,2"/>
+            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="InstallText" TextWrapping="Wrap"/>
+            <TextBlock Grid.Row="1" Text="Updates:" Margin="0,0,10,2"/>
+            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="UpdatesText" TextWrapping="Wrap"/>
+            <TextBlock Grid.Row="2" Text="Last checked:" Margin="0,0,10,2"/>
+            <TextBlock Grid.Row="2" Grid.Column="1" x:Name="LastCheckText"/>
+            <TextBlock Grid.Row="3" Text="Release key:" Margin="0,0,10,2"/>
+            <TextBlock Grid.Row="3" Grid.Column="1" x:Name="KeyText" FontFamily="Consolas, Segoe UI"/>
+        </Grid>
+
+        <CheckBox x:Name="AutoBox" Margin="0,14,0,0" Click="OnAutoClick"
+                  Content="Install updates automatically in the background"/>
+        <TextBlock Margin="20,2,0,0" TextWrapping="Wrap" Foreground="#555"
+                   Text="Updates are verified against the DVRTool release key and install while DVRTool is closed; changing this needs administrator approval."/>
+        <TextBlock x:Name="AutoNote" Margin="20,4,0,0" TextWrapping="Wrap" Foreground="#8a4b00"
+                   Visibility="Collapsed"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="CheckButton" Content="Check for updates now" Padding="12,4" Click="OnCheckNow"/>
+            <Button Content="Close" Padding="12,4" Margin="8,0,0,0" IsCancel="True" IsDefault="True"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

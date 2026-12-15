@@ -41,6 +41,7 @@ build should not re-publish two self-contained apps every time.
 | System `PATH` | `...\DVRTool\cli` appended (so `dvrtool` works in any shell); removed on uninstall |
 | Registry | `HKLM\SOFTWARE\DVRTool` — see below |
 | Update policy | `HKLM\SOFTWARE\DVRTool\Updates\Enabled` = `UPDATES` (default 1); `UPDATES=0` disables self-update on this machine — see [updates.md](updates.md) |
+| Automatic updates | off by default; `AUTOUPDATE=1` turns them on (SYSTEM scheduled task "DVRTool Automatic Update" + `Auto` under `...\Updates`), `AUTOUPDATE=0` turns them off, unset leaves the machine's choice alone. Done by the `dvrtool setup post-install` / `pre-uninstall` custom actions (deferred, SYSTEM, `Return="ignore"`) — see [updates.md](updates.md#automatic-updates) |
 
 Discovery key for scripts and other programs (64-bit view):
 
