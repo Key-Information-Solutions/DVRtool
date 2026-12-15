@@ -238,6 +238,47 @@ public sealed record SiteData
         return this with { Panels = panels, Doors = doors, Groups = groups };
     }
 
+    /// <summary>
+    /// Records every panel a roster read answered from, so the door pages know the site's
+    /// panels without anybody typing them in. A name is only filled in where there is none,
+    /// and the door count only ever grows here (a fob that opens door 6 proves six doors);
+    /// the operator's own figure is never lowered by a read.
+    /// </summary>
+    /// <param name="nameFor">The saved-device name for a roster label, or null.</param>
+    public SiteData WithRoster(AccessRoster roster, Func<string, string?>? nameFor = null)
+    {
+        var site = this;
+        foreach (var result in roster.Panels.Where(p => p.Ok))
+        {
+            int seen = result.Cards.SelectMany(c => c.Doors).DefaultIfEmpty(0).Max();
+            var known = site.FindPanel(result.Serial, result.PanelHost);
+            int? doors = known is null
+                ? Math.Max(DoorCountHint(result.Serial) ?? DefaultDoorCount, seen)
+                : seen > known.DoorCount ? seen : null;
+            site = site.WithPanelSeen(result.Serial, result.PanelHost, nameFor?.Invoke(result.PanelHost),
+                ModelHint(result.Serial), doors);
+        }
+        return site;
+    }
+
+    /// <summary>
+    /// Doors a Hikvision controller drives, read off the model number inside its serial
+    /// (<c>DS-K2604…</c> is a 4-door). A hint for a first sight, never a reading.
+    /// </summary>
+    public static int? DoorCountHint(string? serial)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(serial ?? "", @"K\d{2}(\d{2})");
+        return m.Success && int.TryParse(m.Groups[1].Value, out int doors) && doors is >= 1 and <= 16
+            ? doors
+            : null;
+    }
+
+    private static string? ModelHint(string? serial)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(serial ?? "", @"DS-K\d{4}[A-Z0-9]*");
+        return m.Success ? m.Value : null;
+    }
+
     public SiteData WithPanelName(string panelId, string name)
     {
         var panel = Panel(panelId) ?? throw new SiteDataException("That panel is not in the site list.");

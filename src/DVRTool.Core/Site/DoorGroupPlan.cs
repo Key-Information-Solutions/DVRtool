@@ -1,0 +1,251 @@
+namespace DVRTool.Core.Site;
+
+/// <summary>What a door-group change does to one fob on one panel.</summary>
+public enum DoorChangeKind
+{
+    /// <summary>The fob is not on the panel (or is revoked there) and the groups give it doors.</summary>
+    Grant,
+    /// <summary>The fob is active on the panel with a different set of doors.</summary>
+    ChangeDoors,
+    /// <summary>The fob is active on the panel and no group gives it a door there.</summary>
+    Revoke,
+}
+
+/// <summary>One write the plan would make: one fob, one panel.</summary>
+/// <param name="PanelLabel">The panel as the roster read it (<c>ip[:port]</c>) — what the
+/// caller connects to.</param>
+/// <param name="PanelName">The panel as people know it.</param>
+/// <param name="CurrentDoors">Doors the fob opens there now; empty when it is absent or revoked.</param>
+/// <param name="WantedDoors">Doors the person's groups give it there; empty for a revoke.</param>
+/// <param name="Write">The card to send for a grant or a door change; null for a revoke.</param>
+public sealed record DoorChange(
+    string PersonId, string PersonName, string Fob,
+    string PanelId, string PanelLabel, string PanelName,
+    DoorChangeKind Kind,
+    IReadOnlyList<int> CurrentDoors,
+    IReadOnlyList<int> WantedDoors,
+    AccessCard? Write)
+{
+    /// <summary>Doors this change opens that were closed.</summary>
+    public IReadOnlyList<int> Added => WantedDoors.Except(CurrentDoors).Order().ToList();
+
+    /// <summary>Doors this change closes that were open — the half that locks somebody out.</summary>
+    public IReadOnlyList<int> Removed => CurrentDoors.Except(WantedDoors).Order().ToList();
+}
+
+/// <summary>
+/// The difference between what the door groups say and what the panels hold, as the list of
+/// card writes that would close it. Pure: both front ends describe and apply the same plan.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Only people who are in at least one group are managed.</b> Everybody else — every fob
+/// the panels hold that nobody has put in a group — is left exactly as it is, which is what
+/// makes it safe to start using groups on a site that was provisioned from iVMS: nothing
+/// changes for a person until somebody deliberately puts them in a group. For a person who
+/// <em>is</em> in a group, the groups are the whole truth: doors they hold that no group of
+/// theirs lists are taken away (<see cref="DoorChange.Removed"/>), on every panel that was read.
+/// </para>
+/// <para>
+/// A panel that could not be read contributes nothing — no grant, no revoke — and is named in
+/// <see cref="UnreadablePanels"/>; "in step" is never concluded from a failed read. A fob whose
+/// validity window has already ended is reported and left alone: renewing access somebody set
+/// to end is a decision, not a side effect of fixing a door list.
+/// </para>
+/// <para>
+/// A new card takes its validity window from the same fob's card on another panel, so one
+/// person's fob ends on the same day everywhere; with none to copy, it runs from now for
+/// <see cref="AccessProvisioner.DefaultValidity"/>. An existing card is written back as it was
+/// read with only its doors changed.
+/// </para>
+/// </remarks>
+public sealed record DoorGroupPlan
+{
+    public required IReadOnlyList<DoorChange> Changes { get; init; }
+
+    /// <summary>(fob, panel) pairs that already match their groups.</summary>
+    public required int InStep { get; init; }
+
+    /// <summary>Panels whose read failed: nothing is known and nothing is written there.</summary>
+    public required IReadOnlyList<string> UnreadablePanels { get; init; }
+
+    /// <summary>Panels a group names that were not part of this read at all.</summary>
+    public required IReadOnlyList<string> PanelsNotRead { get; init; }
+
+    /// <summary>Group members with no fob on record: there is nothing to write for them.</summary>
+    public required IReadOnlyList<string> PeopleWithoutFob { get; init; }
+
+    /// <summary>Things left alone on purpose, in words (an expired fob, …).</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    public bool HasWork => Changes.Count > 0;
+
+    /// <summary>True when something could not be checked, so "in step" is not the whole story.</summary>
+    public bool IsPartial => UnreadablePanels.Count > 0 || PanelsNotRead.Count > 0;
+
+    public int Grants => Changes.Count(c => c.Kind == DoorChangeKind.Grant);
+    public int DoorChanges => Changes.Count(c => c.Kind == DoorChangeKind.ChangeDoors);
+    public int Revokes => Changes.Count(c => c.Kind == DoorChangeKind.Revoke);
+
+    /// <summary>Changes that close at least one door somebody can open today.</summary>
+    public int Lockouts => Changes.Count(c => c.Removed.Count > 0);
+
+    public static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(roster);
+
+        // Which site panel each roster result is.
+        var read = new Dictionary<string, AccessPanelResult>(StringComparer.Ordinal);
+        var unreadable = new List<string>();
+        foreach (var result in roster.Panels)
+        {
+            var panel = site.FindPanel(result.Serial, result.PanelHost);
+            if (!result.Ok)
+            {
+                unreadable.Add(panel?.DisplayName ?? result.PanelHost);
+                continue;
+            }
+            if (panel is not null)
+                read[panel.Id] = result;
+        }
+
+        var grouped = site.Groups.SelectMany(g => g.Doors).Select(d => d.PanelId).Distinct().ToList();
+        var notRead = grouped
+            .Where(id => !read.ContainsKey(id))
+            .Select(id => site.Panel(id)?.DisplayName ?? id)
+            .Except(unreadable, StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var changes = new List<DoorChange>();
+        var noFob = new List<string>();
+        var notes = new List<string>();
+        int inStep = 0;
+
+        foreach (var person in site.People.Where(p => p.GroupIds.Count > 0)
+                     .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (person.Fobs.Count == 0)
+            {
+                noFob.Add(person.Name);
+                continue;
+            }
+
+            var wantedByPanel = site.DoorsFor(person);
+            foreach (string fob in person.Fobs)
+            {
+                string key = AccessRoster.NormalizeCardNo(fob);
+                // The window a brand-new card on another panel should share.
+                var sibling = read.Values
+                    .SelectMany(r => r.Cards)
+                    .FirstOrDefault(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == key &&
+                                         c.ValidUntil is { } end && end > now);
+
+                foreach (var (panelId, result) in read.OrderBy(r => site.Panel(r.Key)?.DisplayName,
+                             StringComparer.OrdinalIgnoreCase))
+                {
+                    var panel = site.Panel(panelId)!;
+                    var wanted = wantedByPanel.TryGetValue(panelId, out var doors) ? doors : [];
+                    var card = result.Cards.FirstOrDefault(c => AccessRoster.NormalizeCardNo(c.CardNo) == key);
+                    bool active = card is { Valid: true };
+                    IReadOnlyList<int> current = active ? card!.Doors.Distinct().Order().ToList() : [];
+
+                    if (active && card!.ValidUntil is { } until && until <= now)
+                    {
+                        if (wanted.Count > 0 || current.Count > 0)
+                            notes.Add($"{person.Name}'s fob {fob} on {panel.DisplayName} ended on " +
+                                      $"{until:yyyy-MM-dd} and was left alone — it opens nothing until " +
+                                      "its end date is changed on the panel.");
+                        continue;
+                    }
+
+                    if (wanted.Count == 0)
+                    {
+                        if (current.Count == 0)
+                            continue; // not there, not wanted there: nothing to say
+                        changes.Add(new DoorChange(person.Id, person.Name, fob, panelId, result.PanelHost,
+                            panel.DisplayName, DoorChangeKind.Revoke, current, [], Write: null));
+                        continue;
+                    }
+
+                    if (active && current.SequenceEqual(wanted))
+                    {
+                        inStep++;
+                        continue;
+                    }
+
+                    if (active)
+                    {
+                        changes.Add(new DoorChange(person.Id, person.Name, fob, panelId, result.PanelHost,
+                            panel.DisplayName, DoorChangeKind.ChangeDoors, current, wanted,
+                            card! with { Doors = wanted, Valid = true }));
+                        continue;
+                    }
+
+                    // Absent, or present but revoked: (re)issue it with a bounded window.
+                    DateTime from = sibling?.ValidFrom ?? now;
+                    DateTime end = sibling?.ValidUntil ?? now + AccessProvisioner.DefaultValidity;
+                    var write = card is null
+                        ? new AccessCard
+                        {
+                            CardNo = fob,
+                            Valid = true,
+                            Type = AccessCardType.Normal,
+                            Doors = wanted,
+                            ValidFrom = from,
+                            ValidUntil = end,
+                            PanelHost = result.PanelHost,
+                        }
+                        : card with { Valid = true, Doors = wanted, ValidFrom = from, ValidUntil = end };
+                    changes.Add(new DoorChange(person.Id, person.Name, fob, panelId, result.PanelHost,
+                        panel.DisplayName, DoorChangeKind.Grant, current, wanted, write));
+                }
+            }
+        }
+
+        return new DoorGroupPlan
+        {
+            Changes = changes,
+            InStep = inStep,
+            UnreadablePanels = unreadable,
+            PanelsNotRead = notRead,
+            PeopleWithoutFob = noFob,
+            Notes = notes,
+        };
+    }
+
+    /// <summary>
+    /// The groups each fob's doors would amount to if the panels were taken as the truth —
+    /// what "Suggest groups from the panels" offers on a site that has never had groups here.
+    /// One group per distinct set of doors, largest first, each holding the people (named
+    /// fobs only) whose doors are exactly that set.
+    /// </summary>
+    public static IReadOnlyList<(IReadOnlyList<SiteDoorRef> Doors, IReadOnlyList<string> Fobs)> DoorSetsOnPanels(
+        SiteData site, AccessRoster roster, DateTime now)
+    {
+        var byFob = new Dictionary<string, SortedSet<(string Panel, int Door)>>(StringComparer.Ordinal);
+        foreach (var result in roster.Panels.Where(p => p.Ok))
+        {
+            if (site.FindPanel(result.Serial, result.PanelHost) is not { } panel)
+                continue;
+            foreach (var card in result.Cards.Where(c => c.Valid && !(c.ValidUntil is { } end && end <= now)))
+            {
+                string key = AccessRoster.NormalizeCardNo(card.CardNo);
+                if (!byFob.TryGetValue(key, out var set))
+                    byFob[key] = set = [];
+                foreach (int door in card.Doors)
+                    set.Add((panel.Id, door));
+            }
+        }
+
+        return byFob
+            .Where(kv => kv.Value.Count > 0)
+            .GroupBy(kv => string.Join("|", kv.Value.Select(d => $"{d.Panel}#{d.Door}")), StringComparer.Ordinal)
+            .Select(g => (
+                Doors: (IReadOnlyList<SiteDoorRef>)g.First().Value.Select(d => new SiteDoorRef(d.Panel, d.Door)).ToList(),
+                Fobs: (IReadOnlyList<string>)g.Select(kv => kv.Key).ToList()))
+            .OrderByDescending(s => s.Fobs.Count)
+            .ToList();
+    }
+}

@@ -1,5 +1,6 @@
 using System.Globalization;
 using DVRTool.Core;
+using DVRTool.Core.Site;
 using DVRTool.Vendors.HikvisionAccess;
 using DVRTool.Vendors.HikvisionIvms;
 
@@ -404,13 +405,13 @@ internal static class AccessCommands
         if (Value(opts, "capture-key") is string captured)
             return CaptureKey(opts, captured);
         if (Value(opts, "import-csv") is string csv)
-            return ImportCsv(csv);
+            return await ImportCsvAsync(csv, ct);
         if (opts.ContainsKey("import-ivms"))
             return await ImportIvmsAsync(opts, ct);
         if (opts.ContainsKey("where"))
-            return IdentityWhere();
+            return await IdentityWhereAsync(ct);
         if (opts.ContainsKey("clear"))
-            return IdentityClear();
+            return await IdentityClearAsync(ct);
 
         Console.Error.WriteLine(
             "error: `access identity` needs one of --import-csv, --import-ivms, " +
@@ -419,17 +420,26 @@ internal static class AccessCommands
         return 2;
     }
 
-    private static int ImportCsv(string csvPath)
+    private static async Task<int> ImportCsvAsync(string csvPath, CancellationToken ct)
     {
         if (!File.Exists(csvPath))
             throw new ArgumentException($"CSV file not found: {csvPath}");
 
         var imported = IvmsCsvImporter.Import(csvPath);
-        var merged = MergeIntoStore(imported);
+        var merged = await SiteNames.MergeAsync(imported, ct);
         Console.WriteLine(
             $"imported {imported.Count} name(s) from {csvPath}; " +
-            $"map now holds {merged.Count} (saved to {IdentityMapStore.DefaultPath}).");
+            $"{NamesHome()} now holds {merged.Count}.");
         return 0;
+    }
+
+    /// <summary>Where the names are kept, in words: this computer's file or the site server.</summary>
+    private static string NamesHome()
+    {
+        var connection = SiteConnectionStore.Load();
+        return connection is null
+            ? $"the name list on this computer ({LocalSiteStore.DefaultPath})"
+            : $"the site server ({new Uri(connection.Url).Host})";
     }
 
     private static async Task<int> ImportIvmsAsync(Dictionary<string, string> opts,
@@ -477,8 +487,8 @@ internal static class AccessCommands
                 "note: re-run with --panels to correlate these by expiry, or map them by hand.");
         }
 
-        var merged = MergeIntoStore(map);
-        Console.WriteLine($"map now holds {merged.Count} name(s), saved to {IdentityMapStore.DefaultPath}.");
+        var merged = await SiteNames.MergeAsync(map, ct);
+        Console.WriteLine($"{NamesHome()} now holds {merged.Count} name(s).");
         return 0;
     }
 
@@ -492,43 +502,38 @@ internal static class AccessCommands
         return 0;
     }
 
-    private static int IdentityWhere()
+    private static async Task<int> IdentityWhereAsync(CancellationToken ct)
     {
-        string path = IdentityMapStore.DefaultPath;
-        var map = IdentityMapStore.Load();
-        if (map is null)
-        {
-            Console.WriteLine($"no name map yet. It will be created at {path}.");
-            return 0;
-        }
-        Console.WriteLine($"name map: {path}");
-        Console.WriteLine($"  {map.Count} name(s), source: {map.Source}" +
-            (map.CapturedAtUtc is DateTime at ? $", captured {at:yyyy-MM-dd HH:mm:ss}Z" : ""));
+        var map = await LoadNamesAsync(ct);
+        Console.WriteLine($"names are kept in {NamesHome()}.");
+        Console.WriteLine(map is null
+            ? "  no names yet."
+            : $"  {map.Count} name(s).");
+        Console.WriteLine($"  copy for offline use: {IdentityMapStore.DefaultPath}");
         return 0;
     }
 
-    private static int IdentityClear()
+    private static async Task<int> IdentityClearAsync(CancellationToken ct)
     {
-        string path = IdentityMapStore.DefaultPath;
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-            Console.WriteLine($"deleted the name map at {path}.");
-        }
-        else
-        {
-            Console.WriteLine($"no name map to delete (none at {path}).");
-        }
+        int kept = await SiteNames.ClearAsync(ct);
+        Console.WriteLine(kept == 0
+            ? "cleared every name on this computer."
+            : $"cleared the names on this computer, except {kept} person(s) who are in a door group " +
+              "(take them out of their groups first to forget them too).");
         return 0;
     }
 
-    /// <summary>Merges an imported map on top of the cached one (import wins) and saves it.</summary>
-    private static IdentityMap MergeIntoStore(IdentityMap imported)
+    /// <summary>
+    /// The names every roster view is enriched with: the site server's when this computer is
+    /// paired with one (falling back, with a note, to the copy it last saved), otherwise this
+    /// computer's own list.
+    /// </summary>
+    private static async Task<IdentityMap?> LoadNamesAsync(CancellationToken ct)
     {
-        var existing = IdentityMapStore.Load();
-        var merged = existing is null ? imported : existing.Merge(imported);
-        IdentityMapStore.Save(merged);
-        return merged;
+        var (map, warning) = await SiteNames.LoadAsync(ct);
+        if (warning is not null)
+            Console.Error.WriteLine($"note: {warning}");
+        return map;
     }
 
     /// <summary>
@@ -577,7 +582,7 @@ internal static class AccessCommands
         var roster = await BuildRosterAsync(settings, ct);
         ReportFailures(roster);
 
-        var map = IdentityMapStore.Load();
+        var map = await LoadNamesAsync(ct);
         var panelIps = settings.Panels.Select(p => p.Host).ToList();
         var report = AccessReconciler.Compare(policy, map, roster, panelIps);
 
@@ -684,9 +689,8 @@ internal static class AccessCommands
 
         // Record the name↔fob binding only once the panels actually hold the card.
         var identity = new CardholderIdentity { Fob = plan.Fob, Name = plan.Name, Source = "onboard" };
-        var updated = (IdentityMapStore.Load() ?? IdentityMap.Build([], "onboard")).With(identity);
-        IdentityMapStore.Save(updated);
-        Console.WriteLine($"\nrecorded {plan.Name} → fob {plan.Fob} in {IdentityMapStore.DefaultPath}.");
+        await SiteNames.SetAsync(identity, ct);
+        Console.WriteLine($"\nrecorded {plan.Name} → fob {plan.Fob} in {NamesHome()}.");
         return failed == 0 ? 0 : 1;
     }
 
@@ -699,7 +703,7 @@ internal static class AccessCommands
         string name = Value(opts, "name")
             ?? throw new ArgumentException("offboard needs --name First.Last");
         var settings = AccessSettings.From(opts);
-        var map = IdentityMapStore.Load();
+        var map = await LoadNamesAsync(ct);
         var panelIps = settings.Panels.Select(p => p.Host).ToList();
         var plan = AccessProvisioner.PlanOffboard(name, map, panelIps);
 
@@ -729,9 +733,8 @@ internal static class AccessCommands
                 failed++;
         }
 
-        // map is non-null here: PlanOffboard would have thrown otherwise.
-        IdentityMapStore.Save(map!.Without(plan.Fob));
-        Console.WriteLine($"\ndropped fob {plan.Fob} ({plan.Name}) from {IdentityMapStore.DefaultPath}.");
+        await SiteNames.RemoveFobAsync(plan.Fob, ct);
+        Console.WriteLine($"\ndropped fob {plan.Fob} ({plan.Name}) from {NamesHome()}.");
         return failed == 0 ? 0 : 1;
     }
 
@@ -1040,7 +1043,7 @@ internal static class AccessCommands
         CancellationToken ct)
     {
         var roster = await BuildRosterAsync(settings, ct);
-        var map = IdentityMapStore.Load();
+        var map = await LoadNamesAsync(ct);
         return map is null ? roster : roster.EnrichWith(map);
     }
 

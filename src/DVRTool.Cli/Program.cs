@@ -578,6 +578,18 @@ catch (NvrException ex)
             : ex.ResponseBody);
     return 1;
 }
+catch (DVRTool.Core.Site.SiteStoreException ex)
+{
+    // The shared names/groups store (this computer's file or the site server): never a
+    // stack trace for "the server is off" or "this key was revoked".
+    Console.Error.WriteLine($"error: {ex.Message}");
+    return 1;
+}
+catch (DVRTool.Core.Site.SiteDataException ex)
+{
+    Console.Error.WriteLine($"error: {ex.Message}");
+    return 2;
+}
 catch (HttpRequestException ex)
 {
     Console.Error.WriteLine($"Connection error: {ex.Message}" +
