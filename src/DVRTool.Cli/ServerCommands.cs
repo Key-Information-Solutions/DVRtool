@@ -177,6 +177,14 @@ internal static class ServerCommands
                           (service.ProcessId is int pid ? $" (pid {pid})" : ""));
         if (!SiteServerStorage.Exists(dataDir))
         {
+            // The folder is readable by administrators and the service only, and a file that
+            // may not be looked at reads as a file that is not there.
+            if (!SiteServerStorage.CanRead(dataDir))
+            {
+                Console.WriteLine($"Data folder: {dataDir} — only an administrator can read it; " +
+                                  "run this from an administrator prompt for the details.");
+                return service.Running ? 0 : 1;
+            }
             Console.WriteLine($"Data folder: {dataDir} — no server has been set up here.");
             return service.Installed ? 1 : 3;
         }

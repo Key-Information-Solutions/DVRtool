@@ -73,6 +73,29 @@ public sealed class SiteServerStorage
     public static bool Exists(string dataDir) => File.Exists(Path.Combine(dataDir, "server.json"));
 
     /// <summary>
+    /// False when the folder exists and this account is refused a look inside. The folder is
+    /// for administrators and the service only, and a file that may not be looked at reads as
+    /// a file that is not there — so "nothing set up" has to be told apart from "not allowed".
+    /// </summary>
+    public static bool CanRead(string dataDir)
+    {
+        try
+        {
+            if (Directory.Exists(dataDir))
+                _ = Directory.EnumerateFileSystemEntries(dataDir).Any();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Opens the folder, creating the server's identity (id, certificate) on first use.
     /// </summary>
     /// <param name="port">Recorded when given; otherwise the stored port is kept.</param>
@@ -80,8 +103,10 @@ public sealed class SiteServerStorage
     {
         var storage = new SiteServerStorage(Path.GetFullPath(dataDir));
         if (!create && !Exists(storage.DataDir))
-            throw new SiteStoreException(
-                $"No site server has been set up in {storage.DataDir}. Run `dvrtool server install`.");
+            throw new SiteStoreException(CanRead(storage.DataDir)
+                ? $"No site server has been set up in {storage.DataDir}. Run `dvrtool server install`."
+                : $"Only an administrator can read the site server's folder ({storage.DataDir}). " +
+                  "Run this from an administrator prompt.");
         Directory.CreateDirectory(storage.DataDir);
         Directory.CreateDirectory(storage.HistoryDir);
 
