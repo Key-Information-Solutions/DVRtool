@@ -26,6 +26,22 @@ version is `<Version>` in `Directory.Build.props`, numeric x.y.z, compared as `S
 A copy outside the installer's `InstallDir` never offers; `msiexec … UPDATES=0` writes
 `HKLM\SOFTWARE\DVRTool\Updates\Enabled=0` and that machine shows nothing. Nothing downloads or
 installs without a click / `--yes`; a signature rejection is the one failure that is never quiet.
+**Automatic updates** (2026-12-15, opt-in per machine, off by default; `docs/updates.md`
+§Automatic updates): `dvrtool update auto on|off|status` (elevated), the About window's checkbox
+(runs that elevated) or `msiexec … AUTOUPDATE=1` registers the SYSTEM task `DVRTool Automatic
+Update` (hourly + boot, COM late binding, SDDL lets Authenticated Users only *run* it) whose
+`update auto-run` checks, verifies, waits up to 60 s for nothing to run from `InstallDir`
+(`AutoUpdateRunner.ExcludedProcessIds` exempts a service the MSI restarts), then launches
+msiexec `/qn` with a verbose log and exits; the decision is the pure `AutoUpdateRun` behind
+`IAutoUpdateHost`. State is HKLM `…\Updates` values the MSI does not author (`Auto`, `PendingVersion`,
+`InstallingVersion`/`InstallingSinceUtc`, `FailedVersion`/`FailCount`, `LastCheckUtc`), so
+upgrades keep it; a version that fails 3 times is given up on until a newer one ships. **The
+verified MSI must sit in the running account's LocalApplicationData** (SYSTEM's profile —
+admin-only), or a user could swap it before msiexec runs it as SYSTEM; the run refuses
+otherwise. The GUI refuses to open for 10 minutes after an install it has not seen land, since
+holding our files would leave a silent MSI half-applied until reboot. Hidden installer hooks:
+`dvrtool setup post-install|pre-uninstall` (`SetupCommands.cs`, always exit 0). The SYSTEM
+task has not been exercised live.
 Ed25519 comes from BouncyCastle (the net10.0 BCL has only the ML-DSA composites).
 
 **Device ports:** The three ports an NVR record carries are per-vendor, not universal — the

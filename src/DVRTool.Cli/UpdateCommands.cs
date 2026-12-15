@@ -23,6 +23,8 @@ internal static class UpdateCommands
           dvrtool update check
           dvrtool update download
           dvrtool update install [--yes] [--quiet]
+          dvrtool update auto on|off|status [--json]
+          dvrtool update auto-run [--now]
 
         Subcommands:
           check       Ask the release channel for the newest DVRTool, verify its signed
@@ -35,11 +37,23 @@ internal static class UpdateCommands
                       /passive — a progress bar, no questions; UAC prompts once).
                       Refused without --yes. --quiet uses /qn instead, for a remote
                       session that has no desktop to show the bar on.
+          auto on     Install signed releases by themselves in the background: registers
+                      the SYSTEM scheduled task "DVRTool Automatic Update" (hourly and at
+                      boot), which installs silently while DVRTool is closed. Needs an
+                      elevated prompt. Refused when updates are disabled by policy.
+          auto off    Removes the task and the automatic-update state. Elevated prompt.
+          auto status Whether automatic updates are on, whether the task exists, the last
+                      automatic check and any pending / installing / given-up version.
+          auto-run    What the task runs: one automatic pass (check if due, download,
+                      verify, install when DVRTool is closed). --now ignores the 24 h check
+                      interval. Elevated prompt or SYSTEM. Log:
+                      %LOCALAPPDATA%\DVRTool\updates\auto-update.log of the account it ran as.
 
         Options:
           --yes       actually install (install only)
           --quiet     msiexec /qn instead of /passive (install only)
-          --json      `check`: print the result as one JSON object
+          --json      `check`, `auto status`: print the result as one JSON object
+          --now       `auto-run`: check even if the last check was under 24 h ago
 
         Every release is accepted only if its manifest is signed by the DVRTool release
         key baked into this build — where it was downloaded from is not what makes it
@@ -99,6 +113,18 @@ internal static class UpdateCommands
                     Console.WriteLine($"  (registry Version was {was})");
                 return 0;
             }
+            case "auto on":
+                return AutoOn(Console.Out, Console.Error);
+            case "auto off":
+                return AutoOff(Console.Out, Console.Error);
+            case "auto status":
+                return AutoStatus(opts.ContainsKey("json"));
+            case "auto":
+                Console.Error.WriteLine("error: `update auto` needs on, off or status\n");
+                Console.WriteLine(Usage);
+                return 2;
+            case "auto-run":
+                return await AutoUpdateRunner.RunAsync(opts.ContainsKey("now"), ct);
             default:
                 Console.Error.WriteLine($"error: unknown update subcommand '{subcommand}'\n");
                 Console.WriteLine(Usage);
@@ -242,5 +268,136 @@ internal static class UpdateCommands
             Console.Error.WriteLine($"Download failed: {ex.Message}");
             return "";
         }
+    }
+
+    // ----- automatic updates (docs/updates.md, "Automatic updates") -----
+
+    private const string NeedsElevation =
+        "error: run this from an elevated prompt (Run as administrator) — it registers a SYSTEM " +
+        "scheduled task and writes HKLM\\SOFTWARE\\DVRTool\\Updates.";
+
+    /// <summary>
+    /// `update auto on`: register the SYSTEM task against the installed CLI and set Auto=1.
+    /// Also what the installer's post-install hook runs for AUTOUPDATE=1.
+    /// </summary>
+    internal static int AutoOn(TextWriter output, TextWriter error)
+    {
+        if (!AutoUpdateRunner.IsElevated())
+        {
+            error.WriteLine(NeedsElevation);
+            return 2;
+        }
+        var policy = UpdatePolicy.Read();
+        if (policy.DisabledReason is { } reason)
+        {
+            error.WriteLine($"error: automatic updates cannot be turned on: {reason}");
+            return 3;
+        }
+        if (policy.CliExe is not { Length: > 0 } cli || !File.Exists(cli))
+        {
+            error.WriteLine($"error: the installed CLI was not found ({policy.CliExe ?? "no CliExe in HKLM\\SOFTWARE\\DVRTool"}).");
+            return 1;
+        }
+        try
+        {
+            AutoUpdateTask.RegisterSystemTask(cli);
+            (AutoUpdateState.Read() with { Auto = true }).Write();
+        }
+        catch (Exception ex)
+        {
+            error.WriteLine($"error: could not turn automatic updates on: {ex.Message}");
+            return 1;
+        }
+        output.WriteLine($"Automatic updates: ON. Task \"{AutoUpdateTask.TaskName}\" runs \"{cli}\" " +
+                         $"{AutoUpdateTask.ActionArguments} as SYSTEM hourly and 10 min after boot;");
+        output.WriteLine("signed releases install silently while DVRTool is closed.");
+        return 0;
+    }
+
+    /// <summary>`update auto off`: delete the task, Auto=0, forget pending/installing/failed.</summary>
+    internal static int AutoOff(TextWriter output, TextWriter error)
+    {
+        if (!AutoUpdateRunner.IsElevated())
+        {
+            error.WriteLine(NeedsElevation);
+            return 2;
+        }
+        try
+        {
+            AutoUpdateTask.Delete();
+            var state = AutoUpdateState.Read();
+            new AutoUpdateState(Auto: false, LastCheckUtc: state.LastCheckUtc).Write();
+        }
+        catch (Exception ex)
+        {
+            error.WriteLine($"error: could not turn automatic updates off: {ex.Message}");
+            return 1;
+        }
+        output.WriteLine("Automatic updates: OFF. The scheduled task is removed; updates install only " +
+                         "when someone clicks Install (GUI) or runs `dvrtool update install --yes`.");
+        return 0;
+    }
+
+    /// <summary>Re-registers the task when Auto is on (an upgrade refreshes its definition).</summary>
+    internal static int AutoRefresh(TextWriter output, TextWriter error)
+    {
+        if (!AutoUpdateState.Read().Auto)
+            return 0;
+        return AutoOn(output, error);
+    }
+
+    private static int AutoStatus(bool json)
+    {
+        var policy = UpdatePolicy.Read();
+        var state = AutoUpdateState.Read();
+        var task = AutoUpdateTask.Query();
+        if (json)
+        {
+            var o = new Dictionary<string, object?>
+            {
+                ["auto"] = state.Auto,
+                ["policy"] = policy.DisabledReason is null ? "enabled" : "disabled",
+                ["policyReason"] = policy.DisabledReason,
+                ["taskExists"] = task is not null,
+                ["taskEnabled"] = task?.Enabled,
+                ["taskLastRun"] = task?.LastRunTime,
+                ["taskLastResult"] = task?.LastTaskResult,
+                ["taskNextRun"] = task?.NextRunTime,
+                ["lastCheckUtc"] = state.LastCheckUtc,
+                ["pendingVersion"] = state.PendingVersion,
+                ["installingVersion"] = state.InstallingVersion,
+                ["installingSinceUtc"] = state.InstallingSinceUtc,
+                ["failedVersion"] = state.FailedVersion,
+                ["failCount"] = state.FailCount,
+                ["installed"] = ProductVersion.Display,
+            };
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(o));
+            return 0;
+        }
+
+        Console.WriteLine($"Installed:          DVRTool {ProductVersion.Display}");
+        Console.WriteLine($"Automatic updates:  {(state.Auto ? "ON" : "off")}" +
+                          (policy.DisabledReason is { } r ? $" (but updates are disabled: {r})" : ""));
+        if (task is null)
+            Console.WriteLine($"Scheduled task:     not registered{(state.Auto ? " — PROBLEM: re-run `dvrtool update auto on` elevated" : "")}");
+        else
+        {
+            Console.WriteLine($"Scheduled task:     \"{AutoUpdateTask.TaskName}\" {(task.Enabled ? "enabled" : "DISABLED")}");
+            Console.WriteLine($"  last run:         {Stamp(task.LastRunTime)} (result 0x{task.LastTaskResult:X})");
+            Console.WriteLine($"  next run:         {Stamp(task.NextRunTime)}");
+            if (task.Command is { } cmd)
+                Console.WriteLine($"  runs:             {cmd}");
+        }
+        Console.WriteLine($"Last auto check:    {(state.LastCheckUtc is { } c ? c.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "never")}");
+        if (state.PendingVersion is { } p)
+            Console.WriteLine($"Pending:            {p} (verified; installs once DVRTool is closed)");
+        if (state.InstallingVersion is { } i)
+            Console.WriteLine($"Installing:         {i} since {state.InstallingSinceUtc?.ToLocalTime():yyyy-MM-dd HH:mm}");
+        if (state.FailedVersion is { } f)
+            Console.WriteLine($"Failed installs:    {f} x{state.FailCount}" +
+                              (state.FailCount >= AutoUpdateState.MaxFailures ? " — given up until a newer release" : ""));
+        return 0;
+
+        static string Stamp(DateTime? t) => t is { } v ? v.ToString("yyyy-MM-dd HH:mm") : "never";
     }
 }

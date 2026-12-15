@@ -218,6 +218,7 @@ public partial class MainWindow : Window
         _accessCts?.Dispose();
         _storageCts?.Dispose();
         _configCts?.Dispose();
+        TriggerAutomaticUpdateOnExit();
         _closePending = true;
         Close();
     }

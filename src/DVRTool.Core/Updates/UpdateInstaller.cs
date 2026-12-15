@@ -22,13 +22,17 @@ namespace DVRTool.Core.Updates;
 public static class UpdateInstaller
 {
     /// <summary>The exact msiexec arguments, for display and for the CLI's dry run.</summary>
-    public static string MsiexecArguments(string msiPath, bool passive = true) =>
-        $"/i \"{msiPath}\" {(passive ? "/passive" : "/qn")} /norestart MSIFASTINSTALL=1";
+    /// <param name="logPath">When given, a verbose MSI log (<c>/l*v</c>) — the automatic
+    /// installer's only witness, since nobody is watching a <c>/qn</c> install.</param>
+    public static string MsiexecArguments(string msiPath, bool passive = true, string? logPath = null) =>
+        $"/i \"{msiPath}\" {(passive ? "/passive" : "/qn")} /norestart MSIFASTINSTALL=1" +
+        (string.IsNullOrWhiteSpace(logPath) ? "" : $" /l*v \"{logPath}\"");
 
     /// <summary>The cmd.exe command line that installs and, optionally, relaunches the GUI.</summary>
-    public static string BuildCommand(string msiPath, string? relaunchExe, bool passive = true)
+    public static string BuildCommand(string msiPath, string? relaunchExe, bool passive = true,
+        string? logPath = null)
     {
-        string install = $"msiexec {MsiexecArguments(msiPath, passive)}";
+        string install = $"msiexec {MsiexecArguments(msiPath, passive, logPath)}";
         if (string.IsNullOrWhiteSpace(relaunchExe))
             return install;
         // `start "" "<exe>"` — the empty first quoted argument is start's window title slot.
@@ -39,14 +43,15 @@ public static class UpdateInstaller
     /// Starts the upgrade and returns immediately. <paramref name="relaunchExe"/> is the GUI
     /// path from the installer's registry key (<see cref="UpdatePolicy.GuiExe"/>), or null.
     /// </summary>
-    public static void Launch(string msiPath, string? relaunchExe, bool passive = true)
+    public static void Launch(string msiPath, string? relaunchExe, bool passive = true,
+        string? logPath = null)
     {
         if (!File.Exists(msiPath))
             throw new FileNotFoundException("Installer not found.", msiPath);
         var psi = new ProcessStartInfo
         {
             FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            Arguments = "/d /c " + BuildCommand(msiPath, relaunchExe, passive),
+            Arguments = "/d /c " + BuildCommand(msiPath, relaunchExe, passive, logPath),
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetTempPath(),

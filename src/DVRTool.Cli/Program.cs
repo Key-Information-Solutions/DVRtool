@@ -122,6 +122,11 @@ if (args[0] is "--version" or "-V" or "version")
     return 0;
 }
 
+// `setup` is the installer's hook (deferred custom actions), hidden from the usage text; it
+// parses its own arguments and always exits 0 (SetupCommands).
+if (args[0].Equals("setup", StringComparison.OrdinalIgnoreCase))
+    return SetupCommands.Run(args);
+
 string command = args[0].ToLowerInvariant();
 
 // `access`, `storage`, `recording` and `config` are command groups:
@@ -143,11 +148,19 @@ string groupSubcommand = (isAccess || isStorage || isCamera || isRecording || is
     ? args[1].ToLowerInvariant()
     : "";
 string accessSubcommand = isAccess ? groupSubcommand : "";
+// `update auto on|off|status` has a second verb; fold it into the subcommand.
+int optionStart = groupSubcommand.Length > 0 ? 2 : 1;
+if (isUpdate && groupSubcommand == "auto" && args.Length > 2 &&
+    !args[2].StartsWith("--", StringComparison.Ordinal))
+{
+    groupSubcommand = "auto " + args[2].ToLowerInvariant();
+    optionStart = 3;
+}
 
 Dictionary<string, string> opts;
 try
 {
-    opts = ParseOptions(args.Skip(groupSubcommand.Length > 0 ? 2 : 1).ToArray());
+    opts = ParseOptions(args.Skip(optionStart).ToArray());
     if (!isUpdate && !isSdk) // `update` and `sdk` talk to no recorder, so device credentials are irrelevant
         LoadDotEnv(opts.GetValueOrDefault("env"));
 }
@@ -1390,7 +1403,7 @@ static Dictionary<string, string> ParseOptions(string[] args)
         // `config audit` / `config set`: valueless by design.
         "all-saved", "sync-now",
         // `update`: valueless by design.
-        "yes", "quiet", "json",
+        "yes", "quiet", "json", "now",
         // `ipfilter`: valueless by design.
         "enable", "disable", "allow-lan", "allow-logged-in",
     ];

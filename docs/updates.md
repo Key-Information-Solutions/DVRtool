@@ -4,7 +4,8 @@ Every installed DVRTool — the GUI and `dvrtool` alike — can find the newest 
 is ours, and install it in place. The MSI stays the only installer: an update is the next
 `DVRTool-x.y.z.msi` run as a major upgrade over the current one (`docs/installer.md`), so the
 install dir, PATH entry, `HKLM\SOFTWARE\DVRTool` key and UpgradeCode are exactly what a hand
-install leaves. Nothing downloads or installs without a click or a `--yes`.
+install leaves. Nothing downloads or installs without a click or a `--yes` — unless an
+administrator has turned on [automatic updates](#automatic-updates) for that machine.
 
 Code: `src/DVRTool.Core/Updates/` (all the reasoning), `MainWindow.Updates.cs` +
 `UpdateWindow` (GUI), `UpdateCommands.cs` (CLI), `tools/DVRTool.ReleaseSign` and
@@ -118,6 +119,128 @@ msiexec /i DVRTool-1.2.0.msi /qn UPDATES=0     # this machine never checks
 Per-user state (`%APPDATA%\DVRTool\updates.json`): last check, skipped version, last seen
 version, auto-check flag. Losing it costs one extra check and one re-shown banner, so it loads
 quietly — unlike the pin files, whose contents guard writes to recorders.
+
+## Automatic updates
+
+Opt-in, per machine, **off by default**. A client workstation run by staff without admin rights
+can never take an update through the click path, because the per-machine MSI needs UAC. With
+automatic updates on, a SYSTEM scheduled task installs each signed release silently while
+DVRTool is closed. With it off, everything above is unchanged. `UPDATES=0` still wins over
+everything: the task does nothing (exit 3) and `auto on` is refused.
+
+Code: `AutoUpdateState.cs` (HKLM state + housekeeping), `AutoUpdateTask.cs` (task XML + COM),
+`AutoUpdateRun.cs` (the decision, every effect behind `IAutoUpdateHost`), `AutoUpdateRunner.cs`
+(the real host, in-use probe, log); `UpdateCommands.cs` / `SetupCommands.cs` (CLI + installer
+hooks); `AboutWindow` and `MainWindow.Updates.cs` (GUI); `App.xaml.cs` (startup guard).
+
+**Turning it on.**
+
+```powershell
+dvrtool update auto on            # elevated prompt; registers the task, Auto=1
+dvrtool update auto off           # elevated; deletes the task, clears the state
+dvrtool update auto status [--json]
+msiexec /i DVRTool-1.5.0.msi /qn AUTOUPDATE=1    # at install time (0 = off, unset = leave alone)
+```
+
+The GUI's About window (`?` in the status bar) has the same switch: it runs
+`dvrtool update auto on|off` elevated (`runas`, so Windows asks an administrator once) and then
+shows what the machine actually says — a declined prompt leaves the box as it was.
+
+**The task.** `DVRTool Automatic Update` in the root task folder, principal SYSTEM
+(`S-1-5-18`, highest), action `"<InstallDir>\cli\dvrtool.exe" update auto-run`, triggers hourly
+(indefinitely, first run an hour after registration) and 10 minutes after boot;
+`StartWhenAvailable`, runs on battery, `IgnoreNew`, `ExecutionTimeLimit` 1 h. Its security
+descriptor `D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)` lets any signed-in user **run** it (not
+change it): the action is a fixed command line with no input, so that grant is "check now" and
+nothing more, and it is what lets a standard user's GUI start it on close. It is registered
+through the Task Scheduler COM API by late binding (`Schedule.Service`, `RegisterTask` with
+`TASK_CREATE_OR_UPDATE` and the SDDL) — no schtasks.exe, no temp XML file. The start boundary
+is an hour out on purpose: a past one makes `StartWhenAvailable` fire on registration, which
+inside the MSI's own post-install step would start a second installer next to the running one.
+
+**One run** (`dvrtool update auto-run [--now]`, `AutoUpdateRun.ExecuteAsync`):
+
+1. Policy disabled → exit 3. `Auto` not 1 → exit 0, nothing done. Not elevated/SYSTEM → exit 2.
+2. Housekeeping: an installed version ≥ Pending/Installing clears them (the update landed). An
+   `InstallingVersion` older than 30 minutes that has not landed counts one failure against
+   that version and is cleared; a younger one means "install in progress" → exit 0.
+3. Check when due (the 24 h `UpdateSettings.IsCheckDue`, kept in **SYSTEM's own** profile),
+   on `--now`, **or whenever a version is pending** — the staged MSI is never installed on the
+   strength of an earlier run: the manifest is re-verified and the file re-hashed first. A
+   failed check is not recorded, so a network outage is retried next hour. Per-user *Skip
+   this version* does not apply: a machine put on automatic updates takes every signed release.
+4. Download + verify with the ordinary `UpdateClient` path, then `PendingVersion` is set.
+5. In use? Any other process running from `InstallDir` (the GUI, another `dvrtool.exe`), except
+   our own PID and `AutoUpdateRunner.ExcludedProcessIds` (a hook for a service the MSI stops
+   and restarts itself). Only names we ship are considered, and one of those whose path cannot
+   be read counts as in use. Poll every 2 s for up to 60 s (the GUI starts the task while it
+   is exiting); still in use → exit 0, *deferred*, Pending stays.
+6. Set `InstallingVersion`/`InstallingSinceUtc`, launch `msiexec /i … /qn /norestart
+   MSIFASTINSTALL=1 /l*v "<updates>\msi-<version>.log"` under `cmd.exe`, exit 0 at once — this
+   `dvrtool.exe` is one of the files being replaced. The upgrade's own post-install hook then
+   re-registers the task from the new build.
+
+Every run appends one line to `<updates>\auto-update.log` (cut to its newest half past
+~256 KB); `<updates>` is `%LOCALAPPDATA%\DVRTool\updates` of the account that ran it — for the
+task, `C:\Windows\System32\config\systemprofile\AppData\Local\DVRTool\updates`. Nothing
+throws out of auto-run; every failure is a log line and exit 1.
+
+**Why the download folder must be admin-only.** msiexec runs the MSI as SYSTEM. If the verified
+file sat anywhere a standard user can write, they could swap it between the SHA-256 check and
+msiexec opening it, and have their own MSI installed as SYSTEM. Under SYSTEM the download
+folder is the system profile's, which only SYSTEM and administrators can touch, and
+`AutoUpdateRun` refuses (exit 1) to install a file outside the running account's
+LocalApplicationData.
+
+**Three strikes.** An install that has not landed 30 minutes after launch is a failure
+(`FailedVersion`/`FailCount`); after **3** that version is given up on until a newer one is
+published — never an hourly reinstall loop. `auto status` shows it; the `msi-<version>.log`
+files say why.
+
+**State** — `HKLM\SOFTWARE\DVRTool\Updates` (64-bit view, beside the MSI's `Enabled`):
+
+| Value | Type | Meaning |
+| --- | --- | --- |
+| `Auto` | DWORD | 1 = on |
+| `PendingVersion` | SZ | a verified MSI is staged, waiting for DVRTool to close |
+| `InstallingVersion`, `InstallingSinceUtc` | SZ, SZ (ISO-8601) | msiexec was launched |
+| `FailedVersion`, `FailCount` | SZ, DWORD | three strikes |
+| `LastCheckUtc` | SZ (ISO-8601) | last completed automatic check (readable by `auto status` as any user) |
+
+None is authored by the MSI, so major upgrades keep them; `setup pre-uninstall` (a real
+uninstall only) removes them and the task. Reading never throws — unreadable reads as off.
+
+**The GUI.** With `Auto` on, the banner reads "DVRTool X is available and will install by
+itself the next time DVRTool is closed" (*Install now* still works for an administrator). On
+close, if an update was seen this session or one is pending, the GUI starts the task (COM
+`Run`, every failure swallowed). On startup, if an install was launched in the last 10 minutes
+and the installed `Version` is still older, the GUI does not open — it shows a console line
+("finishing an update") and exits, because a GUI holding our files would make the silent MSI
+leave a half-replaced install waiting for a reboot. A GUI-triggered run only installs when the
+task's own check is due or something is pending; an update this session saw but SYSTEM has not
+yet checked for waits for SYSTEM's next due check (at most 24 h).
+
+**Installer hooks.** `dvrtool setup post-install --auto-update "[AUTOUPDATE]"` (deferred,
+SYSTEM, after `WriteRegistryValues` so it sees the new `InstallDir`/`CliExe` and the `UPDATES`
+policy; install, upgrade, repair) and `dvrtool setup pre-uninstall` (before
+`RemoveRegistryValues`, only when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`). Both always
+exit 0 and are `Return="ignore"`.
+
+**Verified and not.** Unit-tested: the task XML, every branch of the run, the housekeeping and
+three-strikes arithmetic, the in-use filter, the msiexec line, the log trim, the GUI hold rule.
+On a Windows 11 workstation (2026-12-15), unelevated: Task Scheduler's own parser accepts the
+generated XML for both principals (`ITaskDefinition.XmlText`, read back as two triggers, PT1H /
+PT10M, SYSTEM + service-account logon, IgnoreNew, PT1H limit); `Query`/`Run`/`Delete` of a
+missing task behave (null / throws / no-op — the runtime maps 0x80070002 to
+`FileNotFoundException`, not `COMException`); and `RegisterTask` reaches the service and is
+refused with E_ACCESSDENIED — a standard user cannot register even a current-user task in the
+root folder on that build, so the throwaway-task probe (registration from XML, and whether a
+child the action starts detached outlives the action) needs an elevated session and has **not**
+been run. The MSI builds. **Not yet exercised live:** any task registration, the SYSTEM task end
+to end (check → download → silent upgrade → re-registration), msiexec surviving the task
+action's exit, a deferral with the GUI open, the GUI's close trigger as a standard user (the
+`AU` read+execute grant), the About window's UAC toggle, the startup hold, and `AUTOUPDATE=1`
+through msiexec.
 
 ## Things worth knowing before touching it
 

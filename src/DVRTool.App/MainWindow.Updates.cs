@@ -7,13 +7,17 @@ namespace DVRTool.App;
 /// <summary>
 /// The GUI face of the updater: a quiet daily check, a banner when a signed newer release
 /// exists, and the About box with a manual check. Nothing downloads or installs without a
-/// click; a machine installed with <c>UPDATES=0</c> shows none of this.
+/// click — unless an administrator turned on automatic updates for this machine, in which
+/// case closing DVRTool hands a pending update to the SYSTEM task. A machine installed with
+/// <c>UPDATES=0</c> shows none of this.
 /// </summary>
 public partial class MainWindow
 {
     private UpdateCheck.Available? _availableUpdate;
     private CancellationTokenSource? _updateCts;
     private DateTimeOffset? _lastUpdateCheck;
+    /// <summary>Set when "Install now" started msiexec, so closing does not also start the task.</summary>
+    private bool _manualInstallStarted;
 
     private void StartAutomaticUpdateCheck()
     {
@@ -67,9 +71,11 @@ public partial class MainWindow
         {
             case UpdateCheck.Available available:
                 _availableUpdate = available;
-                UpdateBannerText.Text =
-                    $"DVRTool {ProductVersion.Format(available.Manifest.Version)} is available " +
-                    $"(this is {ProductVersion.Display}).";
+                UpdateBannerText.Text = AutoUpdateState.Read().Auto
+                    ? $"DVRTool {ProductVersion.Format(available.Manifest.Version)} is available and will " +
+                      "install by itself the next time DVRTool is closed."
+                    : $"DVRTool {ProductVersion.Format(available.Manifest.Version)} is available " +
+                      $"(this is {ProductVersion.Display}).";
                 UpdateBanner.Visibility = Visibility.Visible;
                 if (manual)
                     SetStatus($"Update available: DVRTool {ProductVersion.Format(available.Manifest.Version)}.");
@@ -131,29 +137,41 @@ public partial class MainWindow
             // msiexec is already running (UAC prompt up or progress bar showing). Exit before
             // the upgrade reaches its files-in-use check; OnClosing runs the normal cleanup.
             SetStatus("Installing update — DVRTool will close and reopen.");
+            _manualInstallStarted = true;
             Close();
         }
     }
 
     private void OnAbout(object sender, RoutedEventArgs e)
     {
-        var policy = UpdatePolicy.Read();
-        string install = policy.IsInstalled
-            ? policy.InstallDir ?? "?"
-            : $"not an installed copy (running from {Environment.ProcessPath})";
-        string last = _lastUpdateCheck is { } t ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "never";
-        string updates = policy.DisabledReason ?? "on (checked once a day; nothing installs without a click)";
-        var result = MessageBox.Show(this,
-            $"DVRTool {ProductVersion.Display}\nKey Information Solutions\n\n" +
-            $"Installed at: {install}\n" +
-            $"Updates: {updates}\n" +
-            $"Last checked: {last}\n" +
-            $"Release key: {UpdateSigning.KeyId}\n\n" +
-            (policy.DisabledReason is null ? "Check for updates now?" : ""),
-            "About DVRTool",
-            policy.DisabledReason is null ? MessageBoxButton.YesNo : MessageBoxButton.OK,
-            MessageBoxImage.Information);
-        if (result == MessageBoxResult.Yes)
+        var window = new AboutWindow(UpdatePolicy.Read(), _lastUpdateCheck) { Owner = this };
+        window.ShowDialog();
+        if (window.CheckRequested)
             _ = RunUpdateCheckAsync(manual: true);
+    }
+
+    /// <summary>
+    /// Called last in <c>OnClosing</c>: with automatic updates on and an update in sight
+    /// (seen by this session's check, or already verified and pending), start the SYSTEM task
+    /// now rather than at its next hourly run. The task waits up to a minute for this process
+    /// to be gone before installing. Every failure is swallowed — closing must never fail.
+    /// </summary>
+    private void TriggerAutomaticUpdateOnExit()
+    {
+        try
+        {
+            if (_manualInstallStarted)
+                return; // msiexec is already running; a second installer would only collide
+            var state = AutoUpdateState.Read();
+            if (!state.Auto || (_availableUpdate is null && state.PendingVersion is null))
+                return;
+            if (UpdatePolicy.Read().DisabledReason is not null)
+                return;
+            AutoUpdateTask.Run();
+        }
+        catch (Exception)
+        {
+            // No task, no execute right, Task Scheduler down: the hourly run will get there.
+        }
     }
 }
