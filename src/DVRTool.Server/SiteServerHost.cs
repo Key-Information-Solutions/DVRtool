@@ -60,9 +60,10 @@ public static class SiteServerHost
     }
 
     /// <summary>Runs the server until <paramref name="ct"/> is canceled or the service is stopped.</summary>
-    public static async Task RunAsync(SiteServerStorage storage, int port, CancellationToken ct)
+    public static async Task RunAsync(SiteServerStorage storage, int port, CancellationToken ct,
+        System.Net.IPAddress? bind = null)
     {
-        await using var app = Build(storage, port);
+        await using var app = Build(storage, port, bind);
         await app.StartAsync(ct).ConfigureAwait(false);
         await app.WaitForShutdownAsync(ct).ConfigureAwait(false);
     }

@@ -193,9 +193,7 @@ public sealed record ChannelPinSet(
 public sealed class ChannelPinStore
 {
     private static readonly Lazy<ChannelPinStore> Shared = new(() => new ChannelPinStore(
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "DVRTool", "channel-pins.json")));
+        Path.Combine(AppProfile.Roaming, "channel-pins.json")));
 
     private readonly object _gate = new();
 

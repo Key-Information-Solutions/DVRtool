@@ -91,6 +91,13 @@
           <RegistryValue Name="CliExe" Type="string" Value="[CliFolder]dvrtool.exe" />
           <RegistryValue Name="Version" Type="string" Value="$(var.ProductVersion)" KeyPath="yes" />
         </RegistryKey>
+        <!-- The site server (`dvrtool server install`, docs/site-server.md) is a Windows service
+             that runs cli\dvrtool.exe. The MSI does not create it - one PC per site opts in - but
+             it must stop it before replacing that file, or a silent upgrade meets a file in use
+             and defers the replacement to the next reboot. Stopping a service that does not
+             exist is a no-op. There is deliberately no Start here: starting a service most
+             machines do not have fails the install, so `setup post-install` starts it. -->
+        <ServiceControl Id="StopSiteServer" Name="DVRToolSiteServer" Stop="both" Wait="yes" />
       </Component>
 
       <!-- The update policy the running app reads (UpdatePolicy in DVRTool.Core). -->

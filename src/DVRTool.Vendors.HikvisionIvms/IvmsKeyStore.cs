@@ -27,9 +27,7 @@ public static class IvmsKeyStore
     public const string EnvVarName = "IVMS_DB_KEY";
 
     /// <summary><c>%LOCALAPPDATA%\DVRTool\ivms-keys</c>.</summary>
-    private static string KeyDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DVRTool", "ivms-keys");
+    private static string KeyDirectory => Path.Combine(DVRTool.Core.AppProfile.Local, "ivms-keys");
 
     private static string KeyPath(string installId) =>
         Path.Combine(KeyDirectory, $"{installId}.key");

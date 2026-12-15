@@ -54,9 +54,7 @@ public sealed class LocalSiteStore(string? path = null, string? identityMapPath 
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DVRTool", "site-data.json");
+    public static string DefaultPath => Path.Combine(AppProfile.Local, "site-data.json");
 
     public string FilePath { get; } = path ?? DefaultPath;
 

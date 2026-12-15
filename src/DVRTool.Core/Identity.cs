@@ -177,9 +177,7 @@ public static class IdentityMapStore
     };
 
     /// <summary><c>%LOCALAPPDATA%\DVRTool\identity-map.json</c>.</summary>
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DVRTool", "identity-map.json");
+    public static string DefaultPath => Path.Combine(AppProfile.Local, "identity-map.json");
 
     /// <summary>Loads the stored map, or null when no file exists yet.</summary>
     public static IdentityMap? Load(string? path = null)

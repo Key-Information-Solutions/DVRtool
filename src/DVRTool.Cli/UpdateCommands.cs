@@ -124,6 +124,13 @@ internal static class UpdateCommands
                 Console.WriteLine(Usage);
                 return 2;
             case "auto-run":
+                // The site server runs from the install folder all day; it must not read as
+                // "DVRTool is open" or a server PC would never update. The MSI stops it itself
+                // and the post-install hook starts it again (SetupCommands).
+                AutoUpdateRunner.ExcludedProcessIds = () =>
+                    OperatingSystem.IsWindows() && DVRTool.Server.SiteServerSetup.Query().ProcessId is int pid
+                        ? [pid]
+                        : [];
                 return await AutoUpdateRunner.RunAsync(opts.ContainsKey("now"), ct);
             default:
                 Console.Error.WriteLine($"error: unknown update subcommand '{subcommand}'\n");

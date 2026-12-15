@@ -1,4 +1,5 @@
 using DVRTool.Core.Updates;
+using DVRTool.Server;
 
 namespace DVRTool.Cli;
 
@@ -29,9 +30,11 @@ internal static class SetupCommands
             {
                 case "post-install":
                     PostInstallAutoUpdate(opts.GetValueOrDefault("auto-update"));
+                    PostInstallSiteServer();
                     break;
                 case "pre-uninstall":
                     PreUninstallAutoUpdate();
+                    PreUninstallSiteServer();
                     break;
                 default:
                     Console.Error.WriteLine($"setup: unknown verb '{verb}' (post-install | pre-uninstall)");
@@ -90,6 +93,42 @@ internal static class SetupCommands
         catch (Exception ex)
         {
             Console.Error.WriteLine($"setup pre-uninstall: could not remove the update state: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The MSI stops the site-server service before it replaces the files the service runs
+    /// from (a <c>ServiceControl</c> row) but cannot start it again: starting a service that
+    /// most machines do not have fails an install. So the start is here, and quiet when this
+    /// machine is not a site server.
+    /// </summary>
+    private static void PostInstallSiteServer()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows() || !SiteServerSetup.Query().Installed)
+                return;
+            if (!SiteServerSetup.StartIfInstalled())
+                Console.Error.WriteLine("setup post-install: the site server service did not start.");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"setup post-install: site server: {ex.Message}");
+        }
+    }
+
+    /// <summary>A real uninstall removes the service and its firewall rule, since both name an
+    /// executable that is about to be deleted. The site's data folder is never removed.</summary>
+    private static void PreUninstallSiteServer()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                SiteServerSetup.Uninstall(line => Console.Error.WriteLine("setup pre-uninstall: " + line));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"setup pre-uninstall: site server: {ex.Message}");
         }
     }
 

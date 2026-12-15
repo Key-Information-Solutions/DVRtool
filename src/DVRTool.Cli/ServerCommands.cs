@@ -22,7 +22,8 @@ internal static class ServerCommands
 
         Usage:
           dvrtool server install [--port 47601] [--site-name "Main office"] [--data-dir <path>]
-          dvrtool server pair --name "Front desk" [--read-only] [--host <name-or-ip>]
+                                 [--pair "<this computer>" --out <file>]
+          dvrtool server pair --name "Front desk" [--read-only] [--host <name-or-ip>] [--out <file>]
           dvrtool server keys
           dvrtool server revoke --name "Front desk" | --id <id>
           dvrtool server status
@@ -40,11 +41,14 @@ internal static class ServerCommands
                       the server's certificate fingerprint: treat it like a password, and
                       make one per computer so a lost laptop can be revoked alone.
                       --read-only makes a key that can see names and groups, not change them.
+                      --out writes the code to a file instead of the screen (what DVRTool's
+                      own Site server window uses, since it cannot read an elevated console).
           keys        Lists the paired workstations.
           revoke      Cuts one workstation off. The others are untouched.
           status      Is the service running, where is the data, what is in it.
           uninstall   Removes the service and the firewall rule. The data folder is kept.
-          run         Runs the server in this console instead of as a service (testing).
+          run         Runs the server in this console instead of as a service (testing;
+                      --bind 127.0.0.1 keeps it off the network).
 
         The data folder (default C:\ProgramData\DVRTool\site-server) is plain files: the
         site data, its last 200 revisions under history\, the paired keys and the server's
@@ -115,6 +119,9 @@ internal static class ServerCommands
         CancellationToken ct)
     {
         int? port = Value(opts, "port") is { } text ? ParsePort(text) : null;
+        IPAddress? bind = null;
+        if (Value(opts, "bind") is { } bindText && !IPAddress.TryParse(bindText, out bind))
+            throw new ArgumentException($"'{bindText}' is not an IP address");
         var storage = SiteServerStorage.Open(dataDir, port);
         if (Environment.UserInteractive)
         {
@@ -122,7 +129,7 @@ internal static class ServerCommands
             Console.WriteLine($"Certificate fingerprint: {storage.CertificateFingerprint()}");
             Console.WriteLine("Ctrl+C to stop.");
         }
-        await SiteServerHost.RunAsync(storage, storage.Port, ct);
+        await SiteServerHost.RunAsync(storage, storage.Port, ct, bind);
         return 0;
     }
 
@@ -143,6 +150,17 @@ internal static class ServerCommands
         }
         Console.WriteLine($"Data folder: {storage.DataDir} (administrators and the service only)");
         SiteServerSetup.Install(exe, storage.DataDir, port, Console.WriteLine);
+
+        // DVRTool's own window sets the server up and pairs the computer it is running on in
+        // one elevation, so the operator answers one prompt rather than two.
+        if (Value(opts, "pair") is { } pairName)
+        {
+            string outFile = Value(opts, "out")
+                ?? throw new ArgumentException("install --pair needs --out <file> to write the pairing code to");
+            WriteCodeFile(outFile, NewPairingCode(storage, pairName, SiteRoles.Edit, "localhost", out _));
+            Console.WriteLine($"Paired \"{pairName.Trim()}\"; its code was written to {outFile}.");
+            return 0;
+        }
 
         Console.WriteLine();
         Console.WriteLine("The site server is running. Next, for each workstation (this one included):");
@@ -181,15 +199,19 @@ internal static class ServerCommands
             ?? throw new ArgumentException("pair needs --name \"<the computer this code is for>\"");
         var storage = SiteServerStorage.Open(dataDir, create: false);
         string role = opts.ContainsKey("read-only") ? SiteRoles.Read : SiteRoles.Edit;
-        var (key, token) = storage.CreateKey(name, role);
+        string code = NewPairingCode(storage, name, role, Value(opts, "host") ?? Dns.GetHostName(),
+            out var connection);
 
-        string host = Value(opts, "host") ?? Dns.GetHostName();
-        var connection = new SiteConnection($"https://{host}:{storage.Port}",
-            storage.CertificateFingerprint(), token, Blank(storage.Read().SiteName));
+        if (Value(opts, "out") is { } outFile)
+        {
+            WriteCodeFile(outFile, code);
+            Console.WriteLine($"Pairing code for \"{name.Trim()}\" written to {outFile}.");
+            return 0;
+        }
 
-        Console.WriteLine($"Pairing code for \"{key.Name}\" ({(role == SiteRoles.Edit ? "can edit" : "read-only")}):");
+        Console.WriteLine($"Pairing code for \"{name.Trim()}\" ({(role == SiteRoles.Edit ? "can edit" : "read-only")}):");
         Console.WriteLine();
-        Console.WriteLine($"  {SiteJoinCode.Encode(connection)}");
+        Console.WriteLine($"  {code}");
         Console.WriteLine();
         Console.WriteLine("On that computer: DVRTool → Home → Site server → Connect…, and paste the code.");
         Console.WriteLine("It is that computer's key — send it like a password, and make one per computer.");
@@ -200,6 +222,27 @@ internal static class ServerCommands
                               $"--host {addresses[0]} instead" +
                               (addresses.Count > 1 ? $" (this PC also answers on {string.Join(", ", addresses.Skip(1))})" : "") + ".");
         return 0;
+    }
+
+    private static string NewPairingCode(SiteServerStorage storage, string name, string role, string host,
+        out SiteConnection connection)
+    {
+        var (_, token) = storage.CreateKey(name, role);
+        connection = new SiteConnection($"https://{host}:{storage.Port}",
+            storage.CertificateFingerprint(), token, Blank(storage.Read().SiteName));
+        return SiteJoinCode.Encode(connection);
+    }
+
+    /// <summary>
+    /// Writes a pairing code where the (un-elevated) caller asked for it. The code is a key, so
+    /// the file must already be somewhere private to that user — DVRTool passes a path in the
+    /// user's own profile and deletes it as soon as it has read it.
+    /// </summary>
+    private static void WriteCodeFile(string path, string code)
+    {
+        string full = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, code);
     }
 
     private static int Keys(string dataDir)

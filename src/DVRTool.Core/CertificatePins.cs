@@ -16,9 +16,7 @@ public static class CertificatePins
 {
     private static readonly object Gate = new();
 
-    private static string PinPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DVRTool", "pins.json");
+    private static string PinPath => Path.Combine(AppProfile.Roaming, "pins.json");
 
     public static Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool>
         CreateValidator(string host, int port)

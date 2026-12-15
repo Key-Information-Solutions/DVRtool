@@ -39,9 +39,7 @@ public sealed class RemoteSiteStore : ISiteStore, IDisposable
     private readonly string _cachePath;
     private string? _role;
 
-    public static string DefaultCachePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DVRTool", "site-cache.json");
+    public static string DefaultCachePath => Path.Combine(AppProfile.Local, "site-cache.json");
 
     public RemoteSiteStore(SiteConnection connection, string? cachePath = null,
         HttpMessageHandler? handler = null)

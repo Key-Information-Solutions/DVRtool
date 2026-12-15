@@ -145,9 +145,7 @@ public static class SiteConnectionStore
         [JsonPropertyName("siteName")] public string? SiteName { get; set; }
     }
 
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DVRTool",
-        "site-server.json");
+    public static string DefaultPath => Path.Combine(AppProfile.Roaming, "site-server.json");
 
     /// <summary>The pairing, or null when this computer keeps its site data locally.</summary>
     /// <exception cref="SiteStoreException">A pairing file exists but cannot be used.</exception>

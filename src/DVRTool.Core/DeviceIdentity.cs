@@ -261,9 +261,7 @@ public sealed class DeviceIdentityException : Exception
 public sealed class DeviceIdentityStore
 {
     private static readonly Lazy<DeviceIdentityStore> Shared = new(() => new DeviceIdentityStore(
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "DVRTool", "identities.json")));
+        Path.Combine(AppProfile.Roaming, "identities.json")));
 
     private readonly object _gate = new();
 

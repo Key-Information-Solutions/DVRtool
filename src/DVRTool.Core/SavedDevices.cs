@@ -198,8 +198,7 @@ public sealed class SavedDevice
 
 public static class DeviceStore
 {
-    private static string Dir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DVRTool");
+    private static string Dir => AppProfile.Roaming;
 
     private static string FilePath => Path.Combine(Dir, "devices.json");
 

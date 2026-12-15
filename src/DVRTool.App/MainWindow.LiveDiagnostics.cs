@@ -182,9 +182,7 @@ public partial class MainWindow
             return;
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "DVRTool", "logs");
+            string dir = Path.Combine(DVRTool.Core.AppProfile.Roaming, "logs");
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, $"dvrtool-{DateTime.Now:yyyyMMdd-HHmmss}.log");
             _vlcLog = new StreamWriter(path, append: false) { AutoFlush = true };
