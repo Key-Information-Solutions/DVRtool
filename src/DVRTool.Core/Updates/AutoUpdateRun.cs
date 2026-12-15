@@ -71,6 +71,9 @@ public interface IAutoUpdateHost
     void LaunchInstall(string msiPath, string logPath);
     /// <summary>Where msiexec's verbose log for <paramref name="version"/> goes.</summary>
     string MsiLogPath(Version version);
+    /// <summary>Deletes what <see cref="StagedDownloads.Spent"/> names in this account's
+    /// download folder. Best effort: never throws.</summary>
+    void RemoveSpentDownloads(Version installed);
     void Log(string line);
 }
 
@@ -128,6 +131,9 @@ public static class AutoUpdateRun
         if (state.InstallingVersion is { } running)
             return new(AutoRunOutcome.InstallInProgress, 0,
                 $"install of {running} started {state.InstallingSinceUtc:yyyy-MM-dd HH:mm}Z is still in progress");
+
+        // Only past that return: nothing is tidied while an install may still be reading it.
+        host.RemoveSpentDownloads(installed);
 
         // 2. Check, when due.
         bool due = now || state.PendingVersion is not null || host.IsCheckDue(startTime);

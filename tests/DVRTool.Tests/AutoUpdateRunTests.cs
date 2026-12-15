@@ -79,6 +79,8 @@ public class AutoUpdateRunTests
         }
 
         public string MsiLogPath(Version version) => $@"C:\log\msi-{ProductVersion.Format(version)}.log";
+        public Version? Swept;
+        public void RemoveSpentDownloads(Version installed) => Swept = installed;
         public void Log(string line) => Lines.Add(line);
     }
 
@@ -317,6 +319,46 @@ public class AutoUpdateRunTests
         var r = await Run(host);
         Assert.Equal(AutoRunOutcome.NotDue, r.Outcome);
         Assert.Equal(new AutoUpdateState(Auto: true), host.State);
+        // ...and only then is the installer it came from cleared away.
+        Assert.Equal(new Version(1, 5, 0), host.Swept);
+    }
+
+    [Fact]
+    public async Task Nothing_is_cleared_away_while_an_install_is_still_in_progress()
+    {
+        var host = new FakeHost
+        {
+            State = new AutoUpdateState(Auto: true, InstallingVersion: "1.5.0",
+                InstallingSinceUtc: T0.AddMinutes(-3)),
+        };
+        var r = await Run(host);
+        Assert.Equal(AutoRunOutcome.InstallInProgress, r.Outcome);
+        Assert.Null(host.Swept);
+    }
+
+    [Fact]
+    public void Installers_that_landed_go_and_the_staged_one_stays()
+    {
+        string[] folder =
+        [
+            "DVRTool-1.3.0.msi", "DVRTool-1.4.0.msi",      // landed, or overtaken by hand
+            "DVRTool-1.5.0.msi", "msi-1.5.0.log",          // staged: newer than what is installed
+            "auto-update.log", "notes.txt", "DVRTool-latest.msi", "msi-.log", "DVRTool-1.4.0.msi.part",
+        ];
+
+        var spent = StagedDownloads.Spent(folder, new Version(1, 4, 0));
+
+        Assert.Equal(["DVRTool-1.3.0.msi", "DVRTool-1.4.0.msi"], spent);
+    }
+
+    [Fact]
+    public void The_newest_three_install_logs_are_kept()
+    {
+        string[] folder = ["msi-1.1.0.log", "msi-1.4.0.log", "msi-1.2.0.log", "msi-1.3.0.log", "msi-1.2.3.log"];
+
+        var spent = StagedDownloads.Spent(folder, new Version(1, 4, 0));
+
+        Assert.Equal(["msi-1.2.0.log", "msi-1.1.0.log"], spent);
     }
 
     [Fact]
