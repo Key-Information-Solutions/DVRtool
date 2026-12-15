@@ -27,7 +27,7 @@
             <TextBlock Grid.Row="3" Grid.Column="1" x:Name="KeyText" FontFamily="Consolas, Segoe UI"/>
         </Grid>
 
-        <CheckBox x:Name="AutoBox" Margin="0,14,0,0" Click="OnAutoClick"
+        <CheckBox x:Name="AutoBox" Margin="0,14,0,0" Checked="OnAutoChanged" Unchecked="OnAutoChanged"
                   Content="Install updates automatically in the background"/>
         <TextBlock Margin="20,2,0,0" TextWrapping="Wrap" Foreground="#555"
                    Text="Updates are verified against the DVRTool release key and install while DVRTool is closed; changing this needs administrator approval."/>

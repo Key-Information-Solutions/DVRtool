@@ -19,6 +19,7 @@ public partial class AboutWindow : Window
 {
     private readonly UpdatePolicy _policy;
     private bool _busy;
+    private bool _settingBox;
 
     /// <summary>True when the window closed through "Check for updates now".</summary>
     public bool CheckRequested { get; private set; }
@@ -41,7 +42,7 @@ public partial class AboutWindow : Window
     {
         // As the next background run will see it: an update that has since landed is not pending.
         var state = AutoUpdateState.Read().Housekeep(ProductVersion.Current, DateTimeOffset.UtcNow, out _);
-        AutoBox.IsChecked = state.Auto;
+        SetBox(state.Auto);
         if (_policy.DisabledReason is { } reason)
         {
             AutoBox.IsEnabled = false;
@@ -65,11 +66,29 @@ public partial class AboutWindow : Window
         AutoNote.Visibility = string.IsNullOrEmpty(note) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private async void OnAutoClick(object sender, RoutedEventArgs e)
+    /// <summary>Sets the box to what the machine says, without that reading as a request.</summary>
+    private void SetBox(bool value)
     {
+        _settingBox = true;
+        try
+        {
+            AutoBox.IsChecked = value;
+        }
+        finally
+        {
+            _settingBox = false;
+        }
+    }
+
+    // Checked/Unchecked rather than Click: a screen reader or voice control toggles the box
+    // through UI Automation, which raises no Click — the box would change and nothing else.
+    private async void OnAutoChanged(object sender, RoutedEventArgs e)
+    {
+        if (_settingBox)
+            return;
         bool want = AutoBox.IsChecked == true;
         // Until the machine says otherwise, the box shows what it was.
-        AutoBox.IsChecked = !want;
+        SetBox(!want);
         if (_busy || _policy.DisabledReason is not null || _policy.CliExe is not { Length: > 0 } cli)
             return;
 
