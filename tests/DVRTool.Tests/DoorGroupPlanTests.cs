@@ -69,6 +69,33 @@ public class DoorGroupPlanTests
     }
 
     [Fact]
+    public void A_change_is_not_written_once_the_card_has_moved_on_the_panel()
+    {
+        // Ada holds A:1 only; her group wants A:1,2 (a door change) and B:1 (a grant).
+        var roster = Roster(Panel(PanelA, "10.0.0.221", Card("1001", 1)), Panel(PanelB, "10.0.0.222"));
+        var (site, _) = Site(roster);
+        var plan = DoorGroupPlan.For(site, roster, Now);
+        var change = plan.Changes.Single(c => c.Kind == DoorChangeKind.ChangeDoors);
+        var grant = plan.Changes.Single(c => c.Kind == DoorChangeKind.Grant);
+
+        // Still exactly what was compared (door order and duplicates are the panel's business).
+        Assert.Null(change.MovedSince(Card("1001", 1)));
+        Assert.Null(change.MovedSince(Card("1001", 1, 1)));
+        Assert.Null(grant.MovedSince(null));
+        Assert.Null(grant.MovedSince(Card("1001", 1) with { Valid = false }));
+
+        // Revoked from another computer while the dialog was open: writing would switch it back on.
+        Assert.Contains("turned off", change.MovedSince(Card("1001", 1) with { Valid = false }));
+        Assert.Contains("turned off", change.MovedSince(null));
+        // Its doors, or its dates, were changed by somebody else.
+        Assert.Contains("doors", change.MovedSince(Card("1001", 1, 3)));
+        Assert.Contains("dates", change.MovedSince(
+            Card("1001", 1) with { ValidUntil = new DateTime(2027, 1, 1) }));
+        // Somebody issued the card in the meantime: a grant would overwrite what they chose.
+        Assert.Contains("doors", grant.MovedSince(Card("1001", 2)));
+    }
+
+    [Fact]
     public void Somebody_already_holding_exactly_their_groups_doors_needs_nothing()
     {
         var roster = Roster(Panel(PanelA, "10.0.0.221", Card("1001", 2, 1)), Panel(PanelB, "10.0.0.222", Card("1001", 1)));

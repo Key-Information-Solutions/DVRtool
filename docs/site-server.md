@@ -127,7 +127,10 @@ re-checks, so nothing needs to be restarted.
 Nothing on this page reaches a door until **Apply to panels…**. Apply re-reads the site data and
 every saved panel, rebuilds the plan from that fresh read, shows a confirmation that defaults to
 **No** and lists the changes that *close* a door first, re-checks each panel's serial number on the
-write connection, writes, **reads every card back**, and then shows what is still different.
+write connection, **reads each card once more and skips any that changed since the comparison**
+(`DoorChange.MovedSince` — a fob somebody revoked from another computer while the dialog was open
+is not switched back on), writes, **reads every card back**, and then shows what is still
+different.
 
 ### The rules
 

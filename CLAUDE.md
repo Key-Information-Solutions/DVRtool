@@ -70,7 +70,9 @@ taking somebody out of their **last** group stops managing them and does *not* c
 their name** (`SiteData.WithFobRevoked`, called by the GUI revoke and by `dvrtool access revoke`),
 or the next Apply would hand the doors back. *Apply to panels* is
 gated like the fob revoke (fresh read, default-No dialog listing closures first, identity re-check
-on the write connection, every card read back). The old Access tab is **Door codes & fobs** (names
+on the write connection, every card read back), plus `DoorChange.MovedSince`: each card is read
+again on the write connection and **a card that changed since the comparison is not written** — a
+fob revoked elsewhere while the dialog sat open must not be switched back on. The old Access tab is **Door codes & fobs** (names
 from `_site`, *Set name…*, iVMS import into the site data, one-off addresses in an expander; with
 no panel ticked it reads **all saved panels**). The window opens on **Home** (`MainWindow.Home.cs`)
 — tiles that only select a tab or open a dialog reachable elsewhere; tab code refers to tabs by

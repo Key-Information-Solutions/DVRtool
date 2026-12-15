@@ -649,6 +649,13 @@ public partial class MainWindow
 
         if (!apply)
             return;
+        if (!SiteCanWrite)
+        {
+            // The site data stopped answering while the panels were being read.
+            SayPlan("Apply is switched off: " +
+                    (_siteProblem ?? "this computer can look at the site's groups but not act on them."), true);
+            return;
+        }
         if (!plan.HasWork)
         {
             SetStatus("Nothing to apply — the doors already match the groups.");
@@ -854,7 +861,19 @@ public partial class MainWindow
                         ct.ThrowIfCancellationRequested();
                         try
                         {
-                            if (change.Kind == DoorChangeKind.Revoke)
+                            // The plan is as old as the confirmation dialog was open. Ask the
+                            // panel once more, on this connection, and write only a card that
+                            // is still what was compared (DoorChange.MovedSince).
+                            var before = await client.GetCardAsync(change.Fob, ct);
+                            if (change.Kind == DoorChangeKind.Revoke && before is not { Valid: true })
+                            {
+                                outcomes.Add(new ApplyOutcome(change, true, "already off"));
+                            }
+                            else if (change.MovedSince(before) is { } moved)
+                            {
+                                outcomes.Add(new ApplyOutcome(change, false, moved));
+                            }
+                            else if (change.Kind == DoorChangeKind.Revoke)
                             {
                                 await client.RevokeCardAsync(change.Fob, ct);
                                 var after = await client.GetCardAsync(change.Fob, ct);

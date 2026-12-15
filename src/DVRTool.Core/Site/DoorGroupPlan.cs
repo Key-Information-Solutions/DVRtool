@@ -31,6 +31,36 @@ public sealed record DoorChange(
 
     /// <summary>Doors this change closes that were open — the half that locks somebody out.</summary>
     public IReadOnlyList<int> Removed => CurrentDoors.Except(WantedDoors).Order().ToList();
+
+    /// <summary>
+    /// Whether the panel still holds what this change was planned against — asked on the write
+    /// connection, immediately before the write.
+    /// </summary>
+    /// <remarks>
+    /// A confirmation dialog can sit open for minutes. If somebody revoked the fob from
+    /// another computer in that time, writing the planned card would switch it back on; if
+    /// they changed its doors or its dates, writing would quietly undo them. A card that
+    /// moved is therefore not written at all: the caller reports it and the operator compares
+    /// again, against the truth.
+    /// </remarks>
+    /// <param name="onPanel">The card as the panel holds it now; null when it holds none.</param>
+    /// <returns>Null when the change still stands; otherwise why it must not be written.</returns>
+    public string? MovedSince(AccessCard? onPanel)
+    {
+        bool active = onPanel is { Valid: true };
+        IReadOnlyList<int> doors = active ? onPanel!.Doors.Distinct().Order().ToList() : [];
+        if (!doors.SequenceEqual(CurrentDoors))
+            return active
+                ? $"this fob's doors on the panel changed after the comparison (it opens {onPanel!.DoorSummary} now) — nothing written, compare again"
+                : "this fob was turned off on the panel after the comparison — nothing written, compare again";
+
+        // A door change writes the card back as it was read; had its dates moved since, that
+        // would put the old ones back.
+        if (Kind == DoorChangeKind.ChangeDoors && Write is { } planned && onPanel is { } held &&
+            (held.ValidFrom != planned.ValidFrom || held.ValidUntil != planned.ValidUntil))
+            return "this fob's dates on the panel changed after the comparison — nothing written, compare again";
+        return null;
+    }
 }
 
 /// <summary>
