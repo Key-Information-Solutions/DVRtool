@@ -65,6 +65,8 @@ public partial class MainWindow
             else if (result is UpdateCheck.UpToDate u)
                 settings.LastSeenVersionText = ProductVersion.Format(u.Latest);
             settings.TrySave();
+            // Installers from updates that have long since landed (over 100 MB each).
+            _ = Task.Run(() => StagedDownloads.Sweep(UpdateClient.DownloadDirectory, ProductVersion.Current));
         }
 
         switch (result)

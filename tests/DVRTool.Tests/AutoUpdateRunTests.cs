@@ -352,6 +352,29 @@ public class AutoUpdateRunTests
     }
 
     [Fact]
+    public void A_sweep_deletes_only_what_is_spent_and_survives_a_missing_folder()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "dvrtool-sweep-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (string name in new[] { "DVRTool-1.3.1.msi", "DVRTool-1.4.0.msi", "DVRTool-1.5.0.msi", "auto-update.log" })
+                File.WriteAllText(Path.Combine(dir, name), "x");
+
+            int removed = StagedDownloads.Sweep(dir, new Version(1, 4, 0));
+
+            Assert.Equal(2, removed);
+            Assert.Equal(["auto-update.log", "DVRTool-1.5.0.msi"],
+                Directory.EnumerateFiles(dir).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
+            Assert.Equal(0, StagedDownloads.Sweep(Path.Combine(dir, "not-there"), new Version(9, 0, 0)));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void The_newest_three_install_logs_are_kept()
     {
         string[] folder = ["msi-1.1.0.log", "msi-1.4.0.log", "msi-1.2.0.log", "msi-1.3.0.log", "msi-1.2.3.log"];

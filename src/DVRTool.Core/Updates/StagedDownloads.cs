@@ -1,10 +1,11 @@
 namespace DVRTool.Core.Updates;
 
 /// <summary>
-/// Which files in the updater's download folder have had their day. Every automatic update
-/// leaves a verified installer (well over 100 MB) and msiexec's verbose log (a few MB) in the
-/// SYSTEM account's profile, where nobody looks — without this a machine that follows every
-/// release keeps every installer it ever ran.
+/// Which files in the updater's download folder have had their day. Every update leaves a
+/// verified installer (well over 100 MB) behind — in the SYSTEM account's profile for an
+/// automatic one, together with msiexec's verbose log, and in the person's own for one they
+/// clicked — where nobody looks. Without this a machine that follows every release keeps
+/// every installer it ever ran (eight of them, 1.2 GB, on the first machine checked).
 /// </summary>
 public static class StagedDownloads
 {
@@ -37,6 +38,39 @@ public static class StagedDownloads
         }
         spent.AddRange(logs.OrderByDescending(l => l.Version).Skip(LogsKept).Select(l => l.Name));
         return spent;
+    }
+
+    /// <summary>
+    /// Deletes what <see cref="Spent"/> names in <paramref name="directory"/> and returns how
+    /// many files went. Best effort: a file still open somewhere waits for the next sweep,
+    /// and nothing here ever throws.
+    /// </summary>
+    public static int Sweep(string directory, Version installed)
+    {
+        int removed = 0;
+        try
+        {
+            if (!Directory.Exists(directory))
+                return 0;
+            var names = Directory.EnumerateFiles(directory).Select(f => Path.GetFileName(f)!).ToList();
+            foreach (string name in Spent(names, installed))
+            {
+                try
+                {
+                    File.Delete(Path.Combine(directory, name));
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Still open somewhere; the next sweep takes it.
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Tidying must never be the reason an update check fails.
+        }
+        return removed;
     }
 
     private static Version? VersionIn(string name, string prefix, string suffix)

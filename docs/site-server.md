@@ -197,8 +197,34 @@ opens a dialog that is also reachable elsewhere — nothing lives only on Home.
   The older `access onboard | offboard | reconcile` verbs still work from the policy file and are
   independent of door groups.
 * Groups carry doors, not schedules: every grant is on the panel's 24×7 plan.
-* **Not yet exercised live** (2026-12-15): `server install` as a real service (service, firewall
-  rule, folder permissions), the two elevated flows in the Site server window, an MSI upgrade over a
-  running service, and **Apply to panels** against a real panel. Verified: the server over loopback
-  from the CLI and the GUI (pair, push, read, offline copy, disconnect), GUI edits saved to the
-  site data, and the planner's rules in unit tests.
+* `dvrtool server status | keys | pair` need an administrator prompt: the data folder is closed to
+  everybody else, and from an ordinary prompt they say so (status still reports the service).
+* The firewall rule is for every network profile, since a workgroup PC's office network is as often
+  "Public" as "Private". What keeps strangers out is the key and the pinned certificate, not the
+  rule.
+
+### What has been run for real
+
+On a Windows 11 workstation, 2026-12-15, with the installed app under a scratch profile:
+
+* **Home → Site server… → Make this computer the site server…**: one consent prompt, then the
+  service existed (LocalService, automatic delayed start, restarts itself after a failure), the
+  firewall rule existed (inbound TCP 47601, this program only), the data folder was closed to an
+  ordinary user (SYSTEM and Administrators full, LocalService modify), this computer was paired,
+  and the names it already had were sent up. About 20 seconds, prompt included.
+* **Create a pairing code…**: a second consent prompt, a code on screen, and a second profile that
+  joined with it and read the same people, groups and door names.
+* Requests with no key or a wrong key got 401 and a "refused" line in `server.log`; plain HTTP got
+  no answer.
+* **An upgrade installed over the running service**: the installer stopped it, swapped the files
+  and `setup post-install` started it again on the new build — unreachable for about 10 seconds, no
+  reboot, no file left in use, and the data, the keys and the certificate byte-identical, so the
+  paired computers carried on without pairing again.
+* **An uninstall with the service running** removed the service and the firewall rule and kept the
+  data folder.
+
+**Not yet exercised live:** **Apply to panels** and *Suggest groups* against a real panel; a second
+physical computer across the LAN (name resolution and the firewall rule doing their job); a
+look-only pairing made from the window; `server revoke` and `server uninstall` by hand; a declined
+consent prompt. Verified separately: the planner's rules in unit tests, and the offline copy, the
+disconnect and GUI edits over loopback.

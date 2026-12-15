@@ -226,6 +226,21 @@ policy; install, upgrade, repair) and `dvrtool setup pre-uninstall` (before
 `RemoveRegistryValues`, only when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`). Both always
 exit 0 and are `Return="ignore"`.
 
+**Clean-up.** An update leaves its verified installer behind (125–150 MB), and an automatic one
+also leaves msiexec's verbose log (about 4 MB) — in a folder nobody opens. `StagedDownloads`
+(Core, pure `Spent` + best-effort `Sweep`) deletes every `DVRTool-x.y.z.msi` **no newer than what is
+installed** and all but the newest three `msi-x.y.z.log`; the staged update (a newer version) and
+anything it does not recognise are never touched. The background run sweeps the SYSTEM account's
+folder on every run, but only past the "an install is still in progress" return; the GUI's and the
+CLI's update check sweep the person's own folder (the first workstation checked held eight
+installers, 1.2 GB). Because the updater ignores `DVRTOOL_PROFILE_DIR`, an installed copy started
+against a scratch profile still checks — and sweeps — against the real one.
+
+**What status shows.** `update auto status` and the About window show the registry marks as the
+next run will tidy them (`Housekeep` against the running version, not written back): an update that
+has landed, or that a newer build installed by hand has overtaken, is not reported as pending. A
+task that has never run reports its last run as 1999-11-30; that reads "never".
+
 **Verified and not.** Unit-tested: the task XML, every branch of the run, the housekeeping and
 three-strikes arithmetic, the in-use filter, the msiexec line, the log trim, the GUI hold rule.
 On a Windows 11 workstation (2026-12-15), unelevated: Task Scheduler's own parser accepts the
@@ -236,11 +251,30 @@ missing task behave (null / throws / no-op — the runtime maps 0x80070002 to
 refused with E_ACCESSDENIED — a standard user cannot register even a current-user task in the
 root folder on that build, so the throwaway-task probe (registration from XML, and whether a
 child the action starts detached outlives the action) needs an elevated session and has **not**
-been run. The MSI builds. **Not yet exercised live:** any task registration, the SYSTEM task end
-to end (check → download → silent upgrade → re-registration), msiexec surviving the task
-action's exit, a deferral with the GUI open, the GUI's close trigger as a standard user (the
-`AU` read+execute grant), the About window's UAC toggle, the startup hold, and `AUTOUPDATE=1`
-through msiexec.
+been run. The MSI builds.
+
+**Run for real on a Windows 11 workstation, 2026-12-15** (test builds stamped 1.3.90, 1.4.90 and
+1.4.91 around the released 1.4.0; every elevation a consent prompt):
+
+* `msiexec /i … AUTOUPDATE=1` registered the task: SYSTEM, highest, hourly + 10 minutes after
+  boot, and a descriptor in which Authenticated Users hold read+execute (`0x1200a9`) and nothing
+  more.
+* A standard user (filtered token) started it with `schtasks /run`.
+* **The whole run as SYSTEM**: 1.3.90 found the released 1.4.0, downloaded and verified it into the
+  SYSTEM profile (a folder only SYSTEM and Administrators can open), launched msiexec `/qn` with
+  `MSIFASTINSTALL=1` and exited; msiexec outlived the task's action, removed the old product and
+  registered the new one. Trigger to landed: about 15 seconds, no window, no reboot.
+* An upgrade given no `AUTOUPDATE` property kept `Auto=1` and re-registered the task;
+  `update auto off` removed the task and the marks; a real uninstall removed the task and every
+  `Updates` value.
+* **The About window's box**, ticked through UI Automation: consent prompt, `Auto=1`, task
+  registered.
+* A run with DVRTool open and no check due exited 0 as `NotDue` and cleared the installed
+  1.4.0 installer from the download folder.
+
+**Still not exercised live:** an update arriving while DVRTool is open (the 60-second wait and the
+deferral), the GUI's close trigger, the startup hold, three failures of a real installer, the boot
+and hourly triggers firing by themselves, and a declined consent prompt.
 
 ## Things worth knowing before touching it
 

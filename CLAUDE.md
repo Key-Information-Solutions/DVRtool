@@ -40,8 +40,15 @@ verified MSI must sit in the running account's LocalApplicationData** (SYSTEM's 
 admin-only), or a user could swap it before msiexec runs it as SYSTEM; the run refuses
 otherwise. The GUI refuses to open for 10 minutes after an install it has not seen land, since
 holding our files would leave a silent MSI half-applied until reboot. Hidden installer hooks:
-`dvrtool setup post-install|pre-uninstall` (`SetupCommands.cs`, always exit 0). The SYSTEM
-task has not been exercised live.
+`dvrtool setup post-install|pre-uninstall` (`SetupCommands.cs`, always exit 0).
+`StagedDownloads` (Core) deletes installers no newer than what is installed and all but three
+msiexec logs — the background run sweeps SYSTEM's folder, the GUI/CLI check sweeps the person's
+own (**an installed copy run against a scratch profile still checks and sweeps the real one**) —
+and `update auto status` / About show the marks as the next run will tidy them. **Run for real
+2026-12-15** (`docs/updates.md` §Automatic updates): `AUTOUPDATE=1`, a standard user starting the
+task, the whole SYSTEM run (1.3.90 → the released 1.4.0 in ~15 s, silent, no reboot), the choice
+surviving an upgrade, the About box through UI Automation, and the uninstall hook. Not yet: an
+update arriving while DVRTool is open, the startup hold, three real failures.
 Ed25519 comes from BouncyCastle (the net10.0 BCL has only the ML-DSA composites).
 
 **Site data, the site server and door groups** (2026-12-15, `docs/site-server.md`): door panels
@@ -81,9 +88,13 @@ what to press first (the Live one is `LiveIntroText`, hidden with the toolbar in
 those lines true when a button is renamed. `DVRTOOL_PROFILE_DIR` (`AppProfile`) moves every per-user file under
 `<dir>\roaming` / `<dir>\local` for demos and tests (not the updater, not the downloaded SDK) —
 **use it for any GUI check, since the real profile connects to customer recorders on selection**.
-Verified over loopback (CLI and GUI: pair, push, offline copy, disconnect, a GUI edit saved);
-**not exercised live: the real service install, the two elevated GUI flows, an MSI upgrade over a
-running service, and Apply against a real panel.** One site per profile: a technician PC pools
+**Run for real 2026-12-15** (`docs/site-server.md` §9): the service installed and paired from the
+Site server window, a pairing code made there and used by a second profile, 401 for a missing or
+wrong key, an MSI upgrade over the running service (~10 s unreachable, no reboot, data, keys and
+certificate untouched) and an uninstall that removed the service and its firewall rule and kept
+the data. `server status | keys | pair` need an administrator prompt and say so.
+**Not exercised live: Apply and Suggest against a real panel, and a second physical computer
+across the LAN.** One site per profile: a technician PC pools
 every saved panel into one local file.
 
 **Device ports:** The three ports an NVR record carries are per-vendor, not universal — the

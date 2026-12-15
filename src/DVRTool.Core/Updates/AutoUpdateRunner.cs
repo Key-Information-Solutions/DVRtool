@@ -187,32 +187,9 @@ public static class AutoUpdateRunner
 
         public void RemoveSpentDownloads(Version installed)
         {
-            try
-            {
-                string dir = UpdateClient.DownloadDirectory;
-                if (!Directory.Exists(dir))
-                    return;
-                var names = Directory.EnumerateFiles(dir).Select(f => Path.GetFileName(f)!).ToList();
-                int removed = 0;
-                foreach (string name in StagedDownloads.Spent(names, installed))
-                {
-                    try
-                    {
-                        File.Delete(Path.Combine(dir, name));
-                        removed++;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // Still open somewhere; the next run takes it.
-                    }
-                }
-                if (removed > 0)
-                    Log($"removed {removed} installed download(s) and old log(s)");
-            }
-            catch (Exception)
-            {
-                // Tidying must never turn a run into a failure.
-            }
+            int removed = StagedDownloads.Sweep(UpdateClient.DownloadDirectory, installed);
+            if (removed > 0)
+                Log($"removed {removed} installed download(s) and old log(s)");
         }
 
         public void Log(string line) => AppendLog(LogPath, line, DateTimeOffset.Now);
