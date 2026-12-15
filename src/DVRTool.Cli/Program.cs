@@ -41,6 +41,10 @@ const string Usage = """
       playback-url    Print the RTSP playback-by-time URI
       sdk             Is Hikvision's HCNetSDK usable here; fetch it only if not
                       (see: dvrtool sdk --help)
+      site            Where this computer keeps door names, people and door groups, and
+                      pairing it with a site server (see: dvrtool site --help)
+      server          The on-site server that shares them between workstations
+                      (see: dvrtool server --help)
       update          Check for, download or install a newer DVRTool
                       (see: dvrtool update --help); `dvrtool --version` prints this build
 
@@ -137,8 +141,10 @@ bool isIpFilter = command == "ipfilter";
 bool isUsers = command == "users";
 bool isUpdate = command == "update";
 bool isSdk = command == "sdk";
+bool isServer = command == "server";
+bool isSite = command == "site";
 string groupSubcommand = (isAccess || isStorage || isCamera || isRecording || isConfig ||
-        isUpdate || isSdk || isUsers || isExceptions || isIpFilter) && args.Length > 1 &&
+        isUpdate || isSdk || isUsers || isExceptions || isIpFilter || isServer || isSite) && args.Length > 1 &&
         !args[1].StartsWith("--", StringComparison.Ordinal)
     ? args[1].ToLowerInvariant()
     : "";
@@ -148,7 +154,7 @@ Dictionary<string, string> opts;
 try
 {
     opts = ParseOptions(args.Skip(groupSubcommand.Length > 0 ? 2 : 1).ToArray());
-    if (!isUpdate && !isSdk) // `update` and `sdk` talk to no recorder, so device credentials are irrelevant
+    if (!isUpdate && !isSdk && !isServer && !isSite) // none of these talk to a recorder, so device credentials are irrelevant
         LoadDotEnv(opts.GetValueOrDefault("env"));
 }
 catch (ArgumentException ex)
@@ -177,6 +183,21 @@ try
         if (SdkCommands.TryRunHelp(groupSubcommand, opts, out int sdkHelpExit))
             return sdkHelpExit;
         return await SdkCommands.RunAsync(groupSubcommand, opts, cts.Token);
+    }
+
+    // The site server and this workstation's pairing with it: no recorder, no credentials.
+    if (isServer)
+    {
+        if (ServerCommands.TryRunHelp(groupSubcommand, opts, out int serverHelpExit))
+            return serverHelpExit;
+        return await ServerCommands.RunAsync(groupSubcommand, opts, cts.Token);
+    }
+
+    if (isSite)
+    {
+        if (SiteCommands.TryRunHelp(groupSubcommand, opts, out int siteHelpExit))
+            return siteHelpExit;
+        return await SiteCommands.RunAsync(groupSubcommand, opts, cts.Token);
     }
 
     // `update` talks to the release channel, not to a recorder — no client, no credentials.
@@ -1393,6 +1414,8 @@ static Dictionary<string, string> ParseOptions(string[] args)
         "yes", "quiet", "json",
         // `ipfilter`: valueless by design.
         "enable", "disable", "allow-lan", "allow-logged-in",
+        // `server pair`: valueless by design.
+        "read-only",
     ];
     // Flags that may be given more than once (e.g. `access onboard --group A --group B`).
     // Repeats accumulate, joined by an ASCII unit separator the caller splits back out; a

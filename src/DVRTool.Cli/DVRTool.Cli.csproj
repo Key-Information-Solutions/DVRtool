@@ -17,6 +17,7 @@
     <ProjectReference Include="..\DVRTool.Vendors.HikvisionAccess\DVRTool.Vendors.HikvisionAccess.csproj" />
     <ProjectReference Include="..\DVRTool.Vendors.HikvisionSdk\DVRTool.Vendors.HikvisionSdk.csproj" />
     <ProjectReference Include="..\DVRTool.Vendors.HikvisionIvms\DVRTool.Vendors.HikvisionIvms.csproj" />
+    <ProjectReference Include="..\DVRTool.Server\DVRTool.Server.csproj" />
   </ItemGroup>
 
 </Project>

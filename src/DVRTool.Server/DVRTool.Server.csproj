@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Kestrel, for the site server's HTTPS listener. A class library rather than a third
+         executable: the server runs as `dvrtool server run`, so the MSI carries one more
+         framework's assemblies in cli\ instead of a third copy of the whole .NET runtime. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- Lets `dvrtool server run` answer the Windows service control manager. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DVRTool.Core\DVRTool.Core.csproj" />
+  </ItemGroup>
+
+</Project>
