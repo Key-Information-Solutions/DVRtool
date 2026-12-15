@@ -1,9 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using DVRTool.Core;
+using DVRTool.Core.Site;
 using DVRTool.Vendors.HikvisionAccess;
 using DVRTool.Vendors.HikvisionIvms;
 using Microsoft.Win32;
@@ -11,22 +11,23 @@ using Microsoft.Win32;
 namespace DVRTool.App;
 
 /// <summary>
-/// The Access tab: door-access panels rather than video recorders.
+/// The Door codes &amp; fobs page: every fob the door panels hold, whose it is and what it opens.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Revoking a fob is the one write this tab makes, and it is gated the way the CLI's
-/// <c>--force</c> gates it: the fleet is re-read first, a confirmation names every panel and
-/// door the write would close and defaults to No, and each write is read back before it is
-/// reported. Granting stays in the CLI — a grant needs a door set, a validity window and a
-/// right plan, and getting the door/right-plan pairing wrong silently produces a card that
-/// opens nothing (<c>docs/hikvision-access-control-findings.md</c>).
+/// Revoking a fob is the one write this page makes to a panel, and it is gated the way the
+/// CLI's <c>--force</c> gates it: the fleet is re-read first, a confirmation names every panel
+/// and door the write would close and defaults to No, and each write is read back before it is
+/// reported. Giving doors is the Door groups page's job (<c>MainWindow.DoorGroups.cs</c>) —
+/// a grant needs a door set, a validity window and a right plan, and the group plan is the one
+/// place that arithmetic lives (<c>docs/hikvision-access-control-findings.md</c>).
 /// </para>
 /// <para>
-/// Cardholder names are imported one-way from iVMS (iVMS → DVRTool). The panels store no
-/// identity at all — a credential there is a fob number, its doors and a validity window —
-/// so every name in this tab comes from the imported map, and nothing here writes back
-/// toward iVMS. See <c>docs/hikvision-access-control-findings.md</c> §4 and
+/// The panels store no identity at all — a credential there is a fob number, its doors and a
+/// validity window — so every name on this page, of a person, a panel or a door, comes from
+/// the site data (<c>MainWindow.Site.cs</c>): this computer's own file, or the site server
+/// the workstations share. Names are typed here (Set name…) or imported one-way from iVMS;
+/// nothing is written back toward iVMS. See <c>docs/site-server.md</c> and
 /// <c>docs/ivms-integration-findings.md</c> §5.
 /// </para>
 /// </remarks>
@@ -48,7 +49,14 @@ public partial class MainWindow
     /// differ per panel anyway — one row per presence is what an offboarding check reads.
     /// </remarks>
     private sealed record AccessRow(
-        string Card, string Name, string Panel, string Doors, string Valid, string ValidUntil);
+        string Card, string Name, string Panel, string Doors, string Valid, string ValidUntil,
+        string Groups);
+
+    /// <summary>
+    /// The last roster read, exactly as the panels gave it. Names are added when it is drawn
+    /// (<see cref="RenderRoster"/>), so renaming a person or a door redraws without a re-read.
+    /// </summary>
+    private AccessRoster? _accessRoster;
 
     /// <summary>
     /// One panel to read: its connection, and — when it came from the saved-device list —
@@ -88,9 +96,9 @@ public partial class MainWindow
     private void InitializeAccessTab()
     {
         AccessPanelsPicker.ChoicesProvider = () => _devices.Where(d => d.IsPanel).ToList();
-        AccessPanelsPicker.Prompt = "Saved panels…";
+        AccessPanelsPicker.Prompt = "All door panels";
         AccessPanelsPicker.EmptyHint =
-            "No door panels saved yet — Add Device… and pick “Door access panel”.";
+            "No door panels saved yet — press “Add a door panel…”.";
 
         // Prefilled from the same OCB_* variables the CLI reads, so an operator who already
         // has the fleet configured for `dvrtool access` does not retype it here.
@@ -118,6 +126,8 @@ public partial class MainWindow
         int gen = ++_accessGen;
         if (!TryGetPanelSettings(out var settings))
             return;
+        if (!_siteLoaded)
+            await RefreshSiteAsync();
 
         SetStatus($"Reading {settings.Panels.Count} panel(s) …");
         try
@@ -127,8 +137,8 @@ public partial class MainWindow
                 return;
 
             BindPanelSerials(roster, settings.Panels);
-            var map = TryLoadIdentityMap();
-            ShowRoster(map is null ? roster : roster.EnrichWith(map));
+            await RegisterRosterAsync(roster, settings.Panels);
+            ShowRoster(roster);
         }
         catch (OperationCanceledException)
         {
@@ -223,7 +233,43 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Fills the grid, and states plainly when the view is partial.
+    /// Tells the site data which panels exist, as a read just saw them, so the Door groups
+    /// page can list their doors without anybody typing a panel in. Only saved panels: a
+    /// one-off address a technician typed is a look, not part of the site.
+    /// </summary>
+    /// <remarks>
+    /// Quiet on purpose. The panels were read and the roster is good whether or not this
+    /// lands; a site server that is away is already on the strip at the top of the page.
+    /// </remarks>
+    private async Task RegisterRosterAsync(AccessRoster roster, IReadOnlyList<PanelEntry> entries)
+    {
+        if (!SiteCanWrite)
+            return;
+
+        PanelEntry? EntryFor(string label) => entries.FirstOrDefault(e =>
+            string.Equals(e.Panel.Label, label, StringComparison.OrdinalIgnoreCase));
+
+        var saved = AccessRoster.Build(roster.Panels.Where(p => EntryFor(p.PanelHost)?.Record is not null));
+        if (saved.Panels.Count == 0)
+            return;
+        try
+        {
+            var before = _site;
+            _site = await SiteStore.UpdateAsync(site => site.WithRoster(saved,
+                label => EntryFor(label)?.Record?.Name is { Length: > 0 } name ? name : null));
+            if (!ReferenceEquals(before, _site))
+            {
+                RenderSiteStrips();
+                RenderDoorGroups();
+            }
+        }
+        catch (Exception ex) when (ex is SiteStoreException or SiteDataException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Takes a fresh read as the roster on screen, and states plainly when it is partial.
     /// </summary>
     /// <remarks>
     /// "No access" is not a safe conclusion from a partial read — a fob can still be active on
@@ -232,21 +278,8 @@ public partial class MainWindow
     /// </remarks>
     private void ShowRoster(AccessRoster roster)
     {
-        var rows = new List<AccessRow>();
-        foreach (var entry in roster.Entries)
-        {
-            foreach (var presence in entry.Presence)
-            {
-                rows.Add(new AccessRow(
-                    entry.CardNo,
-                    entry.Name ?? "",
-                    presence.PanelHost,
-                    presence.Doors.Count == 0 ? "(none)" : string.Join(",", presence.Doors),
-                    presence.Valid ? "yes" : "REVOKED",
-                    presence.ValidUntil?.ToString("yyyy-MM-dd HH:mm:ss") ?? ""));
-            }
-        }
-        AccessGrid.ItemsSource = rows;
+        _accessRoster = roster;
+        RenderRoster();
 
         var failed = roster.FailedPanels.ToList();
         int ok = roster.Panels.Count - failed.Count;
@@ -254,20 +287,162 @@ public partial class MainWindow
         {
             AccessWarning.Text = "";
             AccessWarning.Visibility = Visibility.Collapsed;
-            SetStatus($"{roster.Entries.Count} fob(s), {rows.Count} presence row(s) " +
-                      $"across {ok} panel(s).");
+            SetStatus($"{roster.Entries.Count} fob(s) across {ok} door panel(s).");
             return;
         }
 
         AccessWarning.Text =
             "PARTIAL — " +
-            string.Join("; ", failed.Select(p => $"{p.PanelHost}: {Shorten(p.Error ?? "unreadable")}")) +
+            string.Join("; ", failed.Select(p => $"{PanelTitle(p.PanelHost)}: {Shorten(p.Error ?? "unreadable")}")) +
             ". A fob could still be active on a panel that could not be read, so “no access” " +
             "is not a safe conclusion from this view.";
         AccessWarning.Visibility = Visibility.Visible;
         SetStatus($"PARTIAL — {roster.Entries.Count} fob(s) from {ok} of " +
                   $"{roster.Panels.Count} panel(s); see the warning above.");
     }
+
+    /// <summary>
+    /// Draws the roster with today's names on it: people, panels, doors and groups all come
+    /// from the site data, so this runs again whenever that changes.
+    /// </summary>
+    private void RenderRoster()
+    {
+        if (_accessRoster is not { } raw)
+        {
+            AccessGrid.ItemsSource = null;
+            AccessEmptyHint.Text = _devices.Any(d => d.IsPanel)
+                ? "Press Load fobs to read the door panels."
+                : "No door panels are saved on this computer yet.\nPress “Add a door panel…” to start.";
+            AccessEmptyHint.Visibility = Visibility.Visible;
+            return;
+        }
+
+        string? selectedFob = (AccessGrid.SelectedItem as AccessRow)?.Card;
+        string needle = AccessFilterBox.Text.Trim();
+        var roster = WithNames(raw);
+        var rows = new List<AccessRow>();
+        foreach (var entry in roster.Entries)
+        {
+            var person = _site.PersonForFob(entry.CardNo);
+            string groups = person is null
+                ? ""
+                : string.Join(", ", person.GroupIds
+                    .Select(id => _site.Group(id)?.Name)
+                    .Where(name => name is not null)
+                    .Order(StringComparer.CurrentCultureIgnoreCase));
+            foreach (var presence in entry.Presence)
+            {
+                var panel = SitePanelFor(raw, presence.PanelHost);
+                var row = new AccessRow(
+                    entry.CardNo,
+                    entry.Name ?? "",
+                    panel?.DisplayName ?? presence.PanelHost,
+                    DoorsText(panel, presence.Doors),
+                    presence.Valid ? "yes" : "no — revoked",
+                    presence.ValidUntil?.ToString("yyyy-MM-dd HH:mm") ?? "",
+                    groups);
+                if (needle.Length == 0 || RowMatches(row, needle))
+                    rows.Add(row);
+            }
+        }
+        AccessGrid.ItemsSource = rows;
+        if (selectedFob is not null && rows.FirstOrDefault(r => r.Card == selectedFob) is { } again)
+            AccessGrid.SelectedItem = again;
+
+        AccessEmptyHint.Text = roster.Entries.Count == 0
+            ? "The door panels that answered hold no fobs."
+            : $"Nothing matches “{needle}”.";
+        AccessEmptyHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static bool RowMatches(AccessRow row, string needle) =>
+        new[] { row.Card, row.Name, row.Panel, row.Doors, row.Groups }
+            .Any(text => text.Contains(needle, StringComparison.CurrentCultureIgnoreCase));
+
+    private void OnAccessFilterChanged(object sender, TextChangedEventArgs e) => RenderRoster();
+
+    /// <summary>A roster with the site's names on its fobs.</summary>
+    private AccessRoster WithNames(AccessRoster roster) =>
+        TryLoadIdentityMap() is { } map ? roster.EnrichWith(map) : roster;
+
+    /// <summary>The site's record of the panel a roster label came from, if it has one.</summary>
+    private SitePanel? SitePanelFor(AccessRoster? roster, string panelHost)
+    {
+        string? serial = roster?.Panels.FirstOrDefault(p =>
+            string.Equals(p.PanelHost, panelHost, StringComparison.OrdinalIgnoreCase))?.Serial;
+        return _site.FindPanel(serial, panelHost);
+    }
+
+    /// <summary>A panel as people know it, with its address so it can still be found: “Lobby (192.0.2.221)”.</summary>
+    private string PanelTitle(string panelHost) =>
+        SitePanelFor(_accessRoster, panelHost) is { Name.Length: > 0 } panel
+            ? $"{panel.Name} ({panelHost})"
+            : panelHost;
+
+    /// <summary>Door numbers as their names (“Front door, Door 3”).</summary>
+    private string DoorsText(SitePanel? panel, IReadOnlyList<int> doors) =>
+        doors.Count == 0
+            ? "(none)"
+            : string.Join(", ", doors.Order().Select(door =>
+                panel is null ? $"Door {door}" : _site.DoorLabel(panel.Id, door)));
+
+    // ----- names (kept by DVRTool, never by the panel) -----
+
+    /// <summary>
+    /// Says whose fob the selected one is. A site-data change only — nothing goes to a panel.
+    /// </summary>
+    private async void OnSetFobName(object sender, RoutedEventArgs e)
+    {
+        string fob = AccessRevokeCardBox.Text.Trim();
+        if (fob.Length == 0)
+        {
+            SetStatus("Click a fob in the list first, or type its number in the Selected fob box.");
+            return;
+        }
+        if (!_siteLoaded)
+            await RefreshSiteAsync();
+        if (!SiteCanWrite)
+        {
+            SetStatus(_siteProblem ?? "This computer can look at the site's names but not change them.");
+            return;
+        }
+
+        var holder = _site.PersonForFob(fob);
+        string? name = Dialogs.AskText(this, "Whose fob is this?",
+            $"Name of the person who holds fob {fob}." +
+            (holder is null ? "" : "\n\nClear the box to take the name off this fob.") +
+            "\n\nIf somebody with this exact name is already listed, the fob is added to them — " +
+            "that is how a person gets a second or a replacement fob.",
+            holder?.Name ?? "", okText: "Save", allowBlank: holder is not null);
+        if (name is null)
+            return;
+
+        if (name.Length == 0)
+        {
+            if (holder is { GroupIds.Count: > 0 } &&
+                MessageBox.Show(this,
+                    $"{holder.Name} is in {holder.GroupIds.Count} door group(s).\n\n" +
+                    $"Taking the name off fob {fob} leaves them in their groups with no fob, and " +
+                    "Door groups stops managing this fob. It does NOT turn the fob off — use Revoke… for that.\n\n" +
+                    "Take the name off?",
+                    "DVRTool", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                != MessageBoxResult.Yes)
+                return;
+            if (await ChangeSiteAsync(site => site.WithoutFob(fob)))
+                SetStatus($"Fob {fob} has no name now.");
+            return;
+        }
+
+        if (!await ChangeSiteAsync(site => site.WithFobName(fob, name, source: "manual")))
+            return;
+        var now = _site.PersonForFob(fob);
+        SetStatus(now is { GroupIds.Count: > 0 } && holder is null
+            ? $"Fob {fob} is now {now.Name}'s. They are in {now.GroupIds.Count} door group(s) — " +
+              "press Apply to panels on the Door groups page to give this fob their doors."
+            : $"Fob {fob} is now {now?.Name ?? name}'s.");
+    }
+
+    private void OnAddDoorPanel(object sender, RoutedEventArgs e) => AddDevice(asDoorPanel: true);
 
     // ----- revoke (the one write this tab makes) -----
 
@@ -324,10 +499,8 @@ public partial class MainWindow
                 return;
 
             BindPanelSerials(roster, settings.Panels);
-            var map = TryLoadIdentityMap();
-            var shown = map is null ? roster : roster.EnrichWith(map);
-            ShowRoster(shown);
-            plan = CardRevokePlan.For(shown, card);
+            ShowRoster(roster);
+            plan = CardRevokePlan.For(WithNames(roster), card);
         }
         catch (OperationCanceledException)
         {
@@ -357,7 +530,12 @@ public partial class MainWindow
 
         if (_cleanupStarted)
             return;
-        if (MessageBox.Show(this, DescribeRevoke(plan),
+
+        // Somebody in a door group: revoking only at the panels would be undone by the next
+        // "Apply to panels", which would see a group member with no doors and hand them back.
+        // So the fob comes off their name as part of the revoke.
+        var grouped = _site.PersonForFob(plan.CardNo) is { GroupIds.Count: > 0 } member ? member : null;
+        if (MessageBox.Show(this, DescribeRevoke(plan, grouped),
                 "DVRTool — revoke fob", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
         {
@@ -369,6 +547,11 @@ public partial class MainWindow
         {
             SetStatus($"Revoking fob {plan.CardNo} on {plan.Revokes.Count} panel(s) …");
             var outcomes = await ApplyRevokeAsync(settings, plan, ct);
+            // Asked of the store's fresh copy rather than of `grouped`: on a shared site the
+            // holder may have been put in a group from another computer since this one last
+            // read. A no-op (and no save) when nobody in a group holds the fob.
+            if (SiteCanWrite)
+                await ChangeSiteAsync(site => site.WithFobRevoked(plan.CardNo, out _));
             if (gen != _accessGen)
                 return;
 
@@ -377,8 +560,7 @@ public partial class MainWindow
             var after = await ReadRosterAsync(settings, ct);
             if (gen != _accessGen)
                 return;
-            var map = TryLoadIdentityMap();
-            ShowRoster(map is null ? after : after.EnrichWith(map));
+            ShowRoster(after);
 
             ReportRevoke(plan, outcomes);
         }
@@ -458,13 +640,26 @@ public partial class MainWindow
         }, ct);
 
     /// <summary>The confirmation text: every door this closes, and everything it cannot promise.</summary>
-    private static string DescribeRevoke(CardRevokePlan plan)
+    private string DescribeRevoke(CardRevokePlan plan, SitePerson? grouped)
     {
         string who = plan.Name is { Length: > 0 } name ? $"fob {plan.CardNo} ({name})" : $"fob {plan.CardNo}";
         var text =
             $"Revoke {who} on {plan.Revokes.Count} panel(s)?\n\n" +
-            string.Join("\n", plan.Revokes.Select(r => $"  {r.PanelHost} — doors {r.DoorSummary}")) +
+            string.Join("\n", plan.Revokes.Select(r =>
+                $"  {PanelTitle(r.PanelHost)} — {DoorsText(SitePanelFor(_accessRoster, r.PanelHost), r.Doors)}")) +
             "\n\nThis removes physical door access. Each write is read back and reported.";
+
+        if (grouped is not null)
+        {
+            text += SiteCanWrite
+                ? $"\n\n{grouped.Name} is in {grouped.GroupIds.Count} door group(s). The fob is also taken off " +
+                  "their name, so Door groups does not hand it back; they keep their place in the groups " +
+                  "for a replacement fob."
+                : $"\n\nCAUTION — {grouped.Name} is in {grouped.GroupIds.Count} door group(s), and the site's " +
+                  "names cannot be changed from this computer right now. The fob stays on their name, so " +
+                  "“Apply to panels” on the Door groups page would give its doors back. Take them out " +
+                  "of their groups as soon as that is possible.";
+        }
 
         if (plan.AlreadyRevoked.Count > 0)
             text += $"\n\nAlready revoked on {Panels(plan.AlreadyRevoked)} — left alone.";
@@ -473,7 +668,7 @@ public partial class MainWindow
             text +=
                 "\n\nPARTIAL — " +
                 string.Join("; ", plan.Unreadable.Select(p =>
-                    $"{p.PanelHost}: {Shorten(p.Error ?? "unreadable")}")) +
+                    $"{PanelTitle(p.PanelHost)}: {Shorten(p.Error ?? "unreadable")}")) +
                 ". Those panels are not part of this write, and the fob may stay active on them.";
         }
         return text;
@@ -518,7 +713,7 @@ public partial class MainWindow
 
     // ----- cardholder names (one-way iVMS → DVRTool) -----
 
-    private void OnImportIdentityCsv(object sender, RoutedEventArgs e)
+    private async void OnImportIdentityCsv(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -531,15 +726,14 @@ public partial class MainWindow
         try
         {
             var imported = IvmsCsvImporter.Import(dialog.FileName);
-            var merged = MergeIntoIdentityStore(imported);
-            SetStatus($"Imported {imported.Count} name(s) from " +
-                      $"{Path.GetFileName(dialog.FileName)}; the map now holds {merged.Count}.");
+            if (await ChangeSiteAsync(site => site.WithIdentities(imported)))
+                SetStatus($"Imported {imported.Count} name(s) from {Path.GetFileName(dialog.FileName)}; " +
+                          $"{NamedPeople} people now have a name.");
         }
         catch (Exception ex)
         {
             SetStatus($"CSV import failed: {Shorten(ex.Message)}");
         }
-        RefreshIdentityStatus();
     }
 
     private async void OnImportFromIvms(object sender, RoutedEventArgs e) =>
@@ -593,9 +787,10 @@ public partial class MainWindow
 
             BindPanelSerials(roster, settings.Panels);
             var result = IvmsExpiryCorrelator.Correlate(persons, roster);
-            var merged = MergeIntoIdentityStore(result.Map);
-            RefreshIdentityStatus();
-            ShowRoster(roster.EnrichWith(merged));
+            bool saved = await ChangeSiteAsync(site => site.WithIdentities(result.Map));
+            ShowRoster(roster);
+            if (!saved)
+                return;
 
             // Modal only while the window is staying open: OnClosing awaits this task, and a
             // dialog raised from inside it would hold the close until somebody clicked OK.
@@ -605,7 +800,7 @@ public partial class MainWindow
                 $"Correlated by unique expiry: {result.Matched} matched, " +
                 $"{result.AmbiguousExpiries} ambiguous, {result.UnmatchedPersons} unmatched.\n\n" +
                 string.Join("\n", result.Notes) +
-                $"\n\nThe name map now holds {merged.Count} name(s).\n\n" +
+                $"\n\n{NamedPeople} people now have a name.\n\n" +
                 "This path is PARTIAL: a name is bound only where the expiry is unique on " +
                 "both sides, so fobs sharing a timestamp stay unnamed. For complete " +
                 "coverage, export the Person list from iVMS and use “Import CSV…”.",
@@ -667,83 +862,70 @@ public partial class MainWindow
         RefreshIdentityStatus();
     }
 
-    private void OnClearIdentityMap(object sender, RoutedEventArgs e)
+    private async void OnClearIdentityMap(object sender, RoutedEventArgs e)
     {
-        string path = IdentityMapStore.DefaultPath;
+        if (!_siteLoaded)
+            await RefreshSiteAsync();
+        if (_siteStore is { IsShared: true })
+        {
+            MessageBox.Show(this,
+                "The names are shared from the site server, so they cannot all be cleared from one computer.\n\n" +
+                "To take one name off, select its fob and use Set name… with the box empty.",
+                "DVRTool", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        int grouped = _site.People.Count(p => p.GroupIds.Count > 0);
         if (MessageBox.Show(this,
-                $"Delete the cardholder name map?\n\n{path}\n\nThe roster goes back to fob " +
-                "numbers only until names are imported again.",
-                "DVRTool", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                "Forget every name DVRTool holds on this computer?\n\n" +
+                "The list goes back to fob numbers only until names are typed or imported again. " +
+                "Nothing on a door panel changes." +
+                (grouped > 0 ? $"\n\n{grouped} people who are in a door group are kept." : ""),
+                "DVRTool", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+            != MessageBoxResult.Yes)
             return;
 
         try
         {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-                SetStatus($"Deleted the name map at {path}.");
-            }
-            else
-            {
-                SetStatus($"No name map to delete (none at {path}).");
-            }
+            int kept = await SiteNames.ClearAsync();
+            await RefreshSiteAsync();
+            SetStatus(kept > 0
+                ? $"Names cleared; {kept} people in door groups were kept."
+                : "Names cleared.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is SiteStoreException or SiteDataException or IOException
+                                       or UnauthorizedAccessException)
         {
-            SetStatus($"Could not delete the name map: {Shorten(ex.Message)}");
+            SetStatus($"Could not clear the names: {Shorten(ex.Message)}");
         }
-        RefreshIdentityStatus();
     }
 
-    /// <summary>Shows where the name map lives and what it currently holds.</summary>
+    /// <summary>People who have a fob with a name on it.</summary>
+    private int NamedPeople => _site.People.Count(p => p.Fobs.Count > 0);
+
+    /// <summary>Says how many names there are and where they are kept.</summary>
     private void RefreshIdentityStatus()
     {
-        string path = IdentityMapStore.DefaultPath;
-        var map = TryLoadIdentityMap();
-        if (map is not null)
+        if (!_siteLoaded)
         {
-            IdentityStatus.Text =
-                $"{map.Count} name(s), source “{map.Source}”" +
-                (map.CapturedAtUtc is DateTime at ? $", captured {at:yyyy-MM-dd HH:mm:ss}Z" : "") +
-                $" — {path}";
+            IdentityStatus.Text = "";
+            return;
         }
-        else if (!File.Exists(path))
-        {
-            IdentityStatus.Text = $"No name map yet. It will be created at {path}.";
-        }
-        // A map that exists but would not load has already been reported by TryLoadIdentityMap.
+        string where = _siteStore is RemoteSiteStore ? "on the site server" : "on this computer";
+        IdentityStatus.Text = NamedPeople == 0
+            ? $"No names yet. Names you type or import are kept {where}."
+            : $"{NamedPeople} people have a name, kept {where}.";
     }
 
     /// <summary>
-    /// The cached name map, or null when there is none (or it cannot be read).
+    /// The site's fob → name map, or null when nobody is named yet.
     /// </summary>
     /// <remarks>
-    /// A broken map is reported on this group's own status line rather than as a panel-read
-    /// failure: the roster itself is still valid, it is just fob numbers only.
+    /// The same shape the roster, the revoke plan and the Users tab's cardholder matrix have
+    /// always taken; it is now a view of the site data rather than a file of its own.
     /// </remarks>
-    private IdentityMap? TryLoadIdentityMap()
-    {
-        try
-        {
-            return IdentityMapStore.Load();
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            IdentityStatus.Text =
-                $"Could not read the name map at {IdentityMapStore.DefaultPath}: " +
-                Shorten(ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>Merges an imported map on top of the cached one (import wins) and saves it.</summary>
-    private static IdentityMap MergeIntoIdentityStore(IdentityMap imported)
-    {
-        var existing = IdentityMapStore.Load();
-        var merged = existing is null ? imported : existing.Merge(imported);
-        IdentityMapStore.Save(merged);
-        return merged;
-    }
+    private IdentityMap? TryLoadIdentityMap() =>
+        NamedPeople == 0 ? null : _site.ToIdentityMap();
 
     /// <summary>
     /// Resolves which iVMS install to act on: the path in the database box (a person DB file or
@@ -811,16 +993,21 @@ public partial class MainWindow
 
         // Saved panels first, each with its own stored credentials and port; the address
         // box then adds one-off extras on the shared credential boxes.
-        var panels = AccessPanelsPicker.Selected
-            .Select(record => new PanelEntry(record.ToPanelConnection(), record))
-            .ToList();
-
         var typed = AccessPanelsBox.Text
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
+
+        // Nothing ticked means "all of them": the ordinary site has two or three panels and
+        // wants every one read, and a fob's doors on one panel say nothing about the others.
+        IReadOnlyList<SavedDevice> picked = AccessPanelsPicker.Selected;
+        if (picked.Count == 0 && typed.Count == 0)
+            picked = _devices.Where(d => d.IsPanel).ToList();
+        var panels = picked
+            .Select(record => new PanelEntry(record.ToPanelConnection(), record))
+            .ToList();
         if (panels.Count == 0 && typed.Count == 0)
         {
-            SetStatus("Pick a saved panel, or enter at least one panel address.");
+            SetStatus("No door panels are saved yet — press “Add a door panel…” first.");
             return false;
         }
 
@@ -880,6 +1067,25 @@ public partial class MainWindow
             return false;
         }
 
+        settings = new PanelConnectionSettings(panels, CurrentSdkDirectory);
+        return true;
+    }
+
+    /// <summary>
+    /// Every saved door panel — what the Door groups page reads, since a group's doors can be
+    /// on any of them and a plan made from some of the panels would be a plan for half a site.
+    /// </summary>
+    private bool TryGetAllPanelSettings([NotNullWhen(true)] out PanelConnectionSettings? settings)
+    {
+        var panels = _devices.Where(d => d.IsPanel)
+            .Select(record => new PanelEntry(record.ToPanelConnection(), record))
+            .ToList();
+        if (panels.Count == 0)
+        {
+            settings = null;
+            SetStatus("No door panels are saved yet — add one on the Door codes & fobs page first.");
+            return false;
+        }
         settings = new PanelConnectionSettings(panels, CurrentSdkDirectory);
         return true;
     }

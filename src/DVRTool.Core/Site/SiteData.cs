@@ -470,6 +470,22 @@ public sealed record SiteData
     /// Forgets a fob. Somebody left with no fob and no group has nothing left to say, and goes
     /// too; a group member keeps their place for the replacement fob.
     /// </summary>
+    /// <summary>
+    /// What the site data must look like once a fob has been revoked at the panels.
+    /// </summary>
+    /// <remarks>
+    /// A fob that belongs to somebody in a door group comes off their name: door groups would
+    /// otherwise see a member's fob holding no doors and hand them straight back on the next
+    /// Apply. Anybody else's name is left alone — a revoked fob nobody manages is still worth
+    /// being able to put a name to.
+    /// </remarks>
+    /// <param name="holder">The group member the fob was taken off, or null when nothing changed.</param>
+    public SiteData WithFobRevoked(string fob, out SitePerson? holder)
+    {
+        holder = PersonForFob(fob) is { GroupIds.Count: > 0 } member ? member : null;
+        return holder is null ? this : WithoutFob(fob);
+    }
+
     public SiteData WithoutFob(string fob)
     {
         var holder = PersonForFob(fob);

@@ -925,7 +925,36 @@ internal static class AccessCommands
             if (await VerifyAsync(client, card, panel.Label, expectValid: false, [], ct) != 0)
                 failed++;
         }
+
+        await ForgetRevokedFobAsync(card, ct);
         return failed == 0 && unreadable == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The site-data half of a revoke: a door-group member's fob comes off their name.
+    /// </summary>
+    /// <remarks>
+    /// Without it the Door groups page would see a member whose fob opens nothing and offer —
+    /// correctly, by its own rules — to hand every door back. The panels were already
+    /// written, so a site store that cannot be reached is a loud warning, not a failure.
+    /// </remarks>
+    private static async Task ForgetRevokedFobAsync(string card, CancellationToken ct)
+    {
+        try
+        {
+            if (await SiteNames.ForgetRevokedFobAsync(card, ct) is { } holder)
+                Console.WriteLine(
+                    $"\nfob {card} was taken off {holder} in {NamesHome()}, so door groups do not hand " +
+                    "its doors back. They keep their place in their groups for a replacement fob.");
+        }
+        catch (Exception ex) when (ex is SiteStoreException or SiteDataException
+                                       or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(
+                $"warning: the panels were written, but {NamesHome()} could not be updated ({ex.Message}). " +
+                $"If fob {card} belongs to somebody in a door group, take it off their name before " +
+                "anyone presses Apply to panels — or their doors are handed back.");
+        }
     }
 
     /// <summary>

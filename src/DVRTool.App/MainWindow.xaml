@@ -6,6 +6,81 @@
         Title="DVRTool — Key Information Solutions"
         Height="760" Width="1220"
         Loaded="OnLoaded" Closing="OnClosing" PreviewKeyDown="OnLivePreviewKeyDown">
+    <Window.Resources>
+        <!-- The Home page's task tiles: a card with an icon, a title and one plain sentence. -->
+        <Style x:Key="HomeTile" TargetType="Button">
+            <Setter Property="Width" Value="264"/>
+            <Setter Property="Height" Value="98"/>
+            <Setter Property="Margin" Value="0,0,12,12"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#C9D1DA"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Card" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="#EEF5FC"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="#2F6FB3"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="#2F6FB3"/>
+                                <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="#DCEAF7"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="HomeTileSmall" TargetType="Button" BasedOn="{StaticResource HomeTile}">
+            <Setter Property="Width" Value="195"/>
+            <Setter Property="Height" Value="54"/>
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
+        <Style x:Key="HomeGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="26"/>
+            <Setter Property="Foreground" Value="#2F6FB3"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,3,14,0"/>
+        </Style>
+        <Style x:Key="HomeGlyphSmall" TargetType="TextBlock" BasedOn="{StaticResource HomeGlyph}">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+        </Style>
+        <Style x:Key="HomeTileTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="HomeTileText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#555555"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+        <Style x:Key="HomeSection" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,12,0,6"/>
+        </Style>
+        <!-- One plain sentence at the top of a page saying what the page is for. -->
+        <Style x:Key="PageIntro" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#555555"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="2,4,2,6"/>
+        </Style>
+    </Window.Resources>
     <DockPanel>
         <StatusBar x:Name="MainStatusBar" DockPanel.Dock="Bottom">
             <StatusBarItem DockPanel.Dock="Right">
@@ -79,8 +154,170 @@
             <GridSplitter x:Name="SidePanelSplitter" Grid.Column="1" HorizontalAlignment="Stretch"/>
 
             <TabControl x:Name="MainTabs" Grid.Column="2" Margin="8" SelectionChanged="OnMainTabChanged">
-                <TabItem x:Name="LiveTab" Header="Live">
+                <!-- The first thing anybody sees: what the program does, as things to click.
+                     MainWindow.Home.cs. Every tile only selects a tab or opens a dialog that is
+                     also reachable some other way, so nothing lives here alone. -->
+                <TabItem x:Name="HomeTab" Header="Home">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="18,12,18,18">
+                            <TextBlock Text="What would you like to do?" FontSize="22" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="HomeHint" Style="{StaticResource PageIntro}" Margin="0,4,0,0"
+                                       Text="Pick a task. Your recorders and door panels are listed on the left; the tabs along the top go to the same places as these buttons."/>
+
+                            <Border x:Name="HomeStartHere" Background="#FFF8E1" BorderBrush="#E0B56A"
+                                    BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,10,0,0"
+                                    Visibility="Collapsed">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Add a device…" Click="OnAddDevice"
+                                            Padding="14,6" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    <TextBlock TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <Bold>Start here.</Bold> Nothing is set up on this computer yet. Add your
+                                        recorder (for cameras) or your door panel (for fobs) — DVRTool remembers it,
+                                        and everything below works from there.
+                                    </TextBlock>
+                                </DockPanel>
+                            </Border>
+
+                            <TextBlock Style="{StaticResource HomeSection}" Text="Cameras"/>
+                            <WrapPanel>
+                                <Button Style="{StaticResource HomeTile}" Click="OnHomeLive"
+                                        AutomationProperties.Name="Live view">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE714;"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource HomeTileTitle}" Text="Live view"/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Watch your cameras now — one at a time, or many in a grid."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTile}" Click="OnHomePlayback"
+                                        AutomationProperties.Name="Recording playback &amp; download">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE81C;"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource HomeTileTitle}" Text="Recording playback &amp; download"/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Find recorded video, watch it, and save a clip."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTile}" Click="OnHomeCameraUsers"
+                                        AutomationProperties.Name="Camera users">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE77B;"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource HomeTileTitle}" Text="Camera users"/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="See who can log in to each recorder, and add an account."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                            </WrapPanel>
+
+                            <TextBlock Style="{StaticResource HomeSection}" Text="Access control"/>
+                            <WrapPanel>
+                                <Button Style="{StaticResource HomeTile}" Click="OnHomeFobs"
+                                        AutomationProperties.Name="Door codes &amp; fobs">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE8D7;"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource HomeTileTitle}" Text="Door codes &amp; fobs"/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Who holds which fob, the doors it opens, and take a fob away."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTile}" Click="OnHomeDoorGroups"
+                                        AutomationProperties.Name="Door groups">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE716;"/>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource HomeTileTitle}" Text="Door groups"/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Name your doors, group them, and choose who can open them."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                            </WrapPanel>
+                            <TextBlock x:Name="HomeSiteText" Style="{StaticResource PageIntro}" Margin="0,0,0,0"/>
+
+                            <TextBlock Style="{StaticResource HomeSection}" Text="Setup &amp; maintenance"/>
+                            <WrapPanel>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnAddDevice"
+                                        AutomationProperties.Name="Add a device…">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xE710;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Add a device…"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Recorder or door panel"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnHomeStorage"
+                                        AutomationProperties.Name="Storage &amp; retention">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xEDA2;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Storage &amp; retention"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Disks and days kept"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnHomeCameraSettings"
+                                        AutomationProperties.Name="Camera settings">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xE722;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Camera settings"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Resolution, bitrate, name"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnHomeRecorderSettings"
+                                        AutomationProperties.Name="Recorder settings">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xE713;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Recorder settings"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Clock, network, restart"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnHomeIpFilter"
+                                        AutomationProperties.Name="IP filter">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xEA18;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="IP filter"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Block addresses"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnSiteServer"
+                                        AutomationProperties.Name="Site server…">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xE968;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Site server…"/>
+                                            <TextBlock x:Name="HomeSiteTileText" Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Share names and groups"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                                <Button Style="{StaticResource HomeTileSmall}" Click="OnAbout"
+                                        AutomationProperties.Name="Updates &amp; about">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyphSmall}" Text="&#xE946;"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock FontWeight="SemiBold" Text="Updates &amp; about"/>
+                                            <TextBlock Foreground="#555555" FontSize="11" TextTrimming="CharacterEllipsis" Text="Version, automatic updates"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                            </WrapPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem x:Name="LiveTab" Header="Live view">
                     <DockPanel>
+                        <TextBlock x:Name="LiveIntroText" DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="Pick a recorder on the left, then click a camera under Channels to watch it. ▦ Grid shows many at once (double-click one to enlarge). F11 fills the screen."/>
                         <ToolBar x:Name="LiveToolBar" DockPanel.Dock="Top">
                             <TextBlock Text="Stream: " VerticalAlignment="Center"/>
                             <ComboBox x:Name="LiveStreamCombo" Width="80" SelectedIndex="0">
@@ -288,8 +525,10 @@
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Playback / Export" x:Name="PlaybackTab">
+                <TabItem Header="Playback &amp; download" x:Name="PlaybackTab">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="Pick a recorder and a camera on the left, then the day. Click the timeline to watch from there; drag across it to mark a clip, and ⬇ Export clip… saves it."/>
                         <ToolBar DockPanel.Dock="Top">
                             <Button Content="◀" Click="OnPlaybackPrevDay" ToolTip="Previous day"/>
                             <DatePicker x:Name="PlaybackDatePicker" Width="125"
@@ -431,14 +670,16 @@
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Users">
+                <TabItem x:Name="UsersTab" Header="Camera users">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="The accounts that can log in to each recorder. Choose the recorders, press Load, and they are listed side by side so a missing account stands out. Add user… creates the same account on every recorder chosen."/>
                         <ToolBar DockPanel.Dock="Top">
-                            <TextBlock Text="Manage " VerticalAlignment="Center"/>
+                            <TextBlock Text="Show " VerticalAlignment="Center"/>
                             <ComboBox x:Name="UsersModeCombo" Width="200" SelectedIndex="0"
                                       SelectionChanged="OnUsersModeChanged">
-                                <ComboBoxItem Content="DVR / NVR user accounts"/>
-                                <ComboBoxItem Content="Access control (cardholders)"/>
+                                <ComboBoxItem Content="Recorder login accounts"/>
+                                <ComboBoxItem Content="Door fobs, panel by panel"/>
                                 <ComboBox.ToolTip>
                                     <TextBlock>
                                         The two kinds of “user” a fleet has, on different hardware:<LineBreak/>
@@ -448,9 +689,9 @@
                                         where, and whether levels agree across a chain's devices.<LineBreak/>
                                         <LineBreak/>
                                         <Bold>Access control</Bold> — the fobs on the door panels, one row<LineBreak/>
-                                        per fob, one column per panel. Names come from the iVMS<LineBreak/>
-                                        import on the Access tab. Reads only — revoke a fob on the<LineBreak/>
-                                        Access tab; grants stay in the CLI behind --force.
+                                        per fob, one column per panel. Names are the ones on the<LineBreak/>
+                                        Door codes &amp; fobs page. Reads only — revoke a fob there,<LineBreak/>
+                                        and give doors with Door groups.
                                     </TextBlock>
                                 </ComboBox.ToolTip>
                             </ComboBox>
@@ -486,92 +727,85 @@
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Access">
+                <TabItem x:Name="AccessTab" Header="Door codes &amp; fobs">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Top">
-                        <ToolBar>
-                            <TextBlock Text="Panels " VerticalAlignment="Center"/>
-                            <local:DevicePicker x:Name="AccessPanelsPicker" Width="150">
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="Every fob the door panels hold: whose it is, which doors it opens, and until when. It is read from the panels themselves each time you press Load fobs."/>
+
+                        <!-- Where the names come from: this computer, or the site server. MainWindow.Site.cs. -->
+                        <DockPanel DockPanel.Dock="Top" Margin="2,0,2,4">
+                            <Button DockPanel.Dock="Right" Content="Site server…" Click="OnSiteServer"
+                                    Padding="10,2" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="AccessSiteText" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="#555555" Margin="0,0,10,0"/>
+                        </DockPanel>
+
+                        <WrapPanel DockPanel.Dock="Top" Margin="2,2,2,0">
+                            <TextBlock Text="Door panels " VerticalAlignment="Center"/>
+                            <local:DevicePicker x:Name="AccessPanelsPicker" Width="190">
                                 <local:DevicePicker.ToolTip>
                                     <TextBlock>
-                                        Saved door panels (Add Device… → Door access panel). Each connects<LineBreak/>
-                                        with its own saved credentials and port, and is pinned to its serial<LineBreak/>
-                                        — one that later answers as a different controller is reported<LineBreak/>
-                                        instead of being folded into the roster.
+                                        Your saved door panels (Add a door panel…). Leave it alone to read<LineBreak/>
+                                        all of them, or tick the ones you want.<LineBreak/>
+                                        <LineBreak/>
+                                        Each connects with its own saved password and port, and is pinned<LineBreak/>
+                                        to its serial number — one that later answers as a different<LineBreak/>
+                                        controller is reported instead of being mixed into the list.
                                     </TextBlock>
                                 </local:DevicePicker.ToolTip>
                             </local:DevicePicker>
-                            <TextBlock Text=" + " VerticalAlignment="Center"/>
-                            <TextBox x:Name="AccessPanelsBox" Width="130">
-                                <TextBox.ToolTip>
-                                    <TextBlock>
-                                        Extra one-off panel addresses, comma separated<LineBreak/>
-                                        (e.g. 192.0.2.221,192.0.2.222) — read alongside the saved<LineBreak/>
-                                        panels, using the User/Password/SDK port boxes on the row below.<LineBreak/>
-                                        <LineBreak/>
-                                        Add a port to an entry when several controllers sit behind one address<LineBreak/>
-                                        (10.0.0.5,10.0.0.5:8001) — the port is then the only thing telling them<LineBreak/>
-                                        apart, since one account opens all of them. The SDK port box is the<LineBreak/>
-                                        default for entries without one.<LineBreak/>
-                                        <LineBreak/>
-                                        Every panel is read: door rights are per-panel, and a fob present on<LineBreak/>
-                                        one controller says nothing about the others. Each is identified by<LineBreak/>
-                                        serial on first read; one that later answers as a different controller<LineBreak/>
-                                        is reported instead of being folded into the roster.
-                                    </TextBlock>
-                                </TextBox.ToolTip>
-                            </TextBox>
-                            <Button Content="Load roster" Click="OnLoadRoster" Margin="8,0,0,0"/>
-                        </ToolBar>
-                        <ToolBar>
-                            <TextBlock Text="User " VerticalAlignment="Center"/>
-                            <TextBox x:Name="AccessUserBox" Width="110"/>
-                            <TextBlock Text=" Password " VerticalAlignment="Center"/>
-                            <PasswordBox x:Name="AccessPassBox" Width="110"/>
-                            <TextBlock Text=" SDK port " VerticalAlignment="Center"
-                                       ToolTip="Default SDK port for panel entries that do not carry one."/>
-                            <TextBox x:Name="AccessPortBox" Width="45" Text="8000"/>
-                            <TextBlock Text=" SDK dir " VerticalAlignment="Center"/>
-                            <TextBox x:Name="AccessSdkDirBox" Width="200">
-                                <TextBox.ToolTip>
-                                    <TextBlock>
-                                        Optional. Folder holding HCNetSDK.dll — iVMS-4200 and HikCentral<LineBreak/>
-                                        Lite bundle it, and those install paths are probed automatically.
-                                    </TextBlock>
-                                </TextBox.ToolTip>
-                            </TextBox>
-                        </ToolBar>
-                        </StackPanel>
+                            <Button Content="Load fobs" Click="OnLoadRoster" Margin="8,0,0,0" Padding="14,3"
+                                    FontWeight="Bold"
+                                    ToolTip="Reads every fob from the door panels. Nothing is changed."/>
+                            <Button Content="Add a door panel…" Click="OnAddDoorPanel" Margin="8,0,0,0" Padding="10,3"
+                                    ToolTip="Save a door panel's address and password so it can be read from here."/>
+                            <TextBlock Text="Find " VerticalAlignment="Center" Margin="24,0,0,0"/>
+                            <TextBox x:Name="AccessFilterBox" Width="170" TextChanged="OnAccessFilterChanged"
+                                     VerticalContentAlignment="Center"
+                                     ToolTip="Type part of a name, a fob number, a door or a group to narrow the list."/>
+                        </WrapPanel>
 
                         <TextBlock x:Name="AccessWarning" DockPanel.Dock="Top" Margin="2,4,2,0"
                                    TextWrapping="Wrap" Foreground="DarkRed" FontWeight="Bold"
                                    Visibility="Collapsed"/>
 
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="2,6,2,0">
-                            <TextBlock Text="Fob " VerticalAlignment="Center"/>
+                            <TextBlock Text="Selected fob " VerticalAlignment="Center"/>
                             <TextBox x:Name="AccessRevokeCardBox" Width="110"
                                      VerticalAlignment="Center"
-                                     ToolTip="Selecting a row in the roster fills this in; a fob that is not on screen can be typed."/>
+                                     ToolTip="Click a row in the list to fill this in; a fob that is not on screen can be typed."/>
+                            <Button x:Name="AccessSetNameButton" Content="Set name…" Click="OnSetFobName"
+                                    Margin="6,0,0,0" Padding="10,2">
+                                <Button.ToolTip>
+                                    <TextBlock>
+                                        Says whose fob this is. The door panels store no names — only<LineBreak/>
+                                        fob numbers — so the name is kept by DVRTool: on this computer,<LineBreak/>
+                                        or on the site server when this computer is connected to one.<LineBreak/>
+                                        Nothing is written to a door panel.
+                                    </TextBlock>
+                                </Button.ToolTip>
+                            </Button>
                             <Button Content="Revoke…" Click="OnRevokeCard" Margin="6,0,0,0"
                                     Padding="10,2">
                                 <Button.ToolTip>
                                     <TextBlock>
-                                        Invalidates this fob on every panel that currently holds it active —<LineBreak/>
-                                        the panels are re-read first, the confirmation names every door it<LineBreak/>
-                                        closes, and each write is read back and reported.<LineBreak/>
+                                        Turns this fob off on every panel where it works now —<LineBreak/>
+                                        the panels are read again first, the question names every door it<LineBreak/>
+                                        closes, and each change is read back and reported.<LineBreak/>
                                         <LineBreak/>
                                         This removes physical door access. A panel that cannot be read is<LineBreak/>
-                                        not written to, and the fob may stay active on it.
+                                        not written to, and the fob may keep working there.
                                     </TextBlock>
                                 </Button.ToolTip>
                             </Button>
                             <TextBlock VerticalAlignment="Center" Margin="10,0,0,0"
                                        Foreground="Gray"
-                                       Text="Revoking closes doors. The panels are re-read first and the confirmation names every door."/>
+                                       Text="Revoke turns a fob off. To change which doors a person opens, use Door groups."/>
                         </StackPanel>
 
-                        <GroupBox DockPanel.Dock="Bottom" Margin="0,6,0,0"
-                                  Header="Cardholder names (from iVMS)">
+                        <!-- One-time and technician-only controls, closed until somebody needs them. -->
+                        <Expander x:Name="AccessImportExpander" DockPanel.Dock="Bottom" Margin="0,4,0,0"
+                                  Header="Bring names over from iVMS-4200 (one-time setup)">
                             <Grid Margin="4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="105"/>
@@ -629,31 +863,207 @@
                                             Margin="8,0,0,0" Padding="10,4"/>
                                 </StackPanel>
                             </Grid>
-                        </GroupBox>
+                        </Expander>
+                        <Expander x:Name="AccessAdHocExpander" DockPanel.Dock="Bottom" Margin="0,6,0,0"
+                                  Header="Read a panel that is not saved (technician)">
+                            <WrapPanel Margin="4">
+                                <TextBlock Text="Addresses " VerticalAlignment="Center"/>
+                                <TextBox x:Name="AccessPanelsBox" Width="190" Margin="0,2,10,2">
+                                    <TextBox.ToolTip>
+                                        <TextBlock>
+                                            One-off panel addresses, comma separated<LineBreak/>
+                                            (e.g. 192.0.2.221,192.0.2.222) — read alongside the saved<LineBreak/>
+                                            panels, using the user, password and SDK port beside this box.<LineBreak/>
+                                            <LineBreak/>
+                                            Add a port to an entry when several controllers sit behind one address<LineBreak/>
+                                            (10.0.0.5,10.0.0.5:8001) — the port is then the only thing telling them<LineBreak/>
+                                            apart, since one account opens all of them. The SDK port box is the<LineBreak/>
+                                            default for entries without one.<LineBreak/>
+                                            <LineBreak/>
+                                            Every panel is read: door rights are per-panel, and a fob present on<LineBreak/>
+                                            one controller says nothing about the others. Each is identified by<LineBreak/>
+                                            serial on first read; one that later answers as a different controller<LineBreak/>
+                                            is reported instead of being folded into the roster.
+                                        </TextBlock>
+                                    </TextBox.ToolTip>
+                                </TextBox>
+                                <TextBlock Text="User " VerticalAlignment="Center"/>
+                                <TextBox x:Name="AccessUserBox" Width="110" Margin="0,2,10,2"/>
+                                <TextBlock Text="Password " VerticalAlignment="Center"/>
+                                <PasswordBox x:Name="AccessPassBox" Width="110" Margin="0,2,10,2"/>
+                                <TextBlock Text="SDK port " VerticalAlignment="Center"
+                                           ToolTip="Default SDK port for panel entries that do not carry one."/>
+                                <TextBox x:Name="AccessPortBox" Width="45" Text="8000" Margin="0,2,10,2"/>
+                                <TextBlock Text="SDK folder " VerticalAlignment="Center"/>
+                                <TextBox x:Name="AccessSdkDirBox" Width="200" Margin="0,2,0,2">
+                                    <TextBox.ToolTip>
+                                        <TextBlock>
+                                            Optional. Folder holding HCNetSDK.dll — iVMS-4200 and HikCentral<LineBreak/>
+                                            Lite bundle it, and those install paths are probed automatically.
+                                        </TextBlock>
+                                    </TextBox.ToolTip>
+                                </TextBox>
+                            </WrapPanel>
+                        </Expander>
 
-                        <DataGrid x:Name="AccessGrid" AutoGenerateColumns="False" IsReadOnly="True"
-                                  CanUserAddRows="False" Margin="0,4"
-                                  SelectionChanged="OnAccessRowSelected">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Card" Width="110"
-                                                    Binding="{Binding Card}"/>
-                                <DataGridTextColumn Header="Name" Width="180"
-                                                    Binding="{Binding Name}"/>
-                                <DataGridTextColumn Header="Panel" Width="130"
-                                                    Binding="{Binding Panel}"/>
-                                <DataGridTextColumn Header="Doors" Width="90"
-                                                    Binding="{Binding Doors}"/>
-                                <DataGridTextColumn Header="Valid" Width="70"
-                                                    Binding="{Binding Valid}"/>
-                                <DataGridTextColumn Header="Valid until" Width="150"
-                                                    Binding="{Binding ValidUntil}"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <Grid Margin="0,4">
+                            <DataGrid x:Name="AccessGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                                      CanUserAddRows="False"
+                                      SelectionChanged="OnAccessRowSelected">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Fob" Width="100"
+                                                        Binding="{Binding Card}"/>
+                                    <DataGridTextColumn Header="Name" Width="170"
+                                                        Binding="{Binding Name}"/>
+                                    <DataGridTextColumn Header="Door panel" Width="140"
+                                                        Binding="{Binding Panel}"/>
+                                    <DataGridTextColumn Header="Doors it opens" Width="210"
+                                                        Binding="{Binding Doors}"/>
+                                    <DataGridTextColumn Header="Works" Width="70"
+                                                        Binding="{Binding Valid}"/>
+                                    <DataGridTextColumn Header="Until" Width="130"
+                                                        Binding="{Binding ValidUntil}"/>
+                                    <DataGridTextColumn Header="Groups" Width="*"
+                                                        Binding="{Binding Groups}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="AccessEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       TextAlignment="Center" Foreground="#555555" FontSize="14" TextWrapping="Wrap"
+                                       MaxWidth="460" IsHitTestVisible="False"
+                                       Text="Press Load fobs to read the door panels."/>
+                        </Grid>
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Storage">
+                <!-- Door groups: the part of iVMS the panels cannot hold. MainWindow.DoorGroups.cs. -->
+                <TabItem x:Name="DoorGroupsTab" Header="Door groups">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}">
+                            A door group is a set of doors that go together — “Office staff”, “Warehouse”, “Cleaners”.
+                            Give each door a name, tick the doors a group opens, and put people in the group.
+                            Nothing changes at the doors until you press <Bold>Apply to panels</Bold>.
+                        </TextBlock>
+
+                        <DockPanel DockPanel.Dock="Top" Margin="2,0,2,6">
+                            <Button DockPanel.Dock="Right" Content="Site server…" Click="OnSiteServer"
+                                    Padding="10,2" VerticalAlignment="Center"/>
+                            <Button DockPanel.Dock="Right" Content="Refresh" Click="OnGroupsRefresh"
+                                    Padding="10,2" Margin="0,0,6,0" VerticalAlignment="Center"
+                                    ToolTip="Reads the groups, names and people again — from the site server when this computer is connected to one."/>
+                            <TextBlock x:Name="GroupsSiteText" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="#555555" Margin="0,0,10,0"/>
+                        </DockPanel>
+
+                        <GroupBox DockPanel.Dock="Bottom" Margin="0,6,0,0" Height="235"
+                                  Header="4 · Check against the door panels">
+                            <DockPanel Margin="4">
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                    <Button x:Name="GroupsCompareButton" Content="Compare with panels"
+                                            Click="OnGroupsCompare" Padding="10,3">
+                                        <Button.ToolTip>
+                                            <TextBlock>
+                                                Reads every saved door panel and lists where a person's fob<LineBreak/>
+                                                opens different doors from what their groups say.<LineBreak/>
+                                                Nothing is changed.
+                                            </TextBlock>
+                                        </Button.ToolTip>
+                                    </Button>
+                                    <Button x:Name="GroupsApplyButton" Content="Apply to panels…"
+                                            Click="OnGroupsApply" Padding="10,3" Margin="8,0,0,0" FontWeight="Bold">
+                                        <Button.ToolTip>
+                                            <TextBlock>
+                                                Makes the door panels match the groups, for people who are in<LineBreak/>
+                                                a group. The panels are read again first, the question lists every<LineBreak/>
+                                                door it opens and every door it closes, and each change is read<LineBreak/>
+                                                back and reported.<LineBreak/>
+                                                <LineBreak/>
+                                                A fob nobody has put in a group is never touched. A panel that<LineBreak/>
+                                                cannot be read is not written to.
+                                            </TextBlock>
+                                        </Button.ToolTip>
+                                    </Button>
+                                    <Button x:Name="GroupsSuggestButton" Content="Suggest groups from the panels…"
+                                            Click="OnGroupsSuggest" Padding="10,3" Margin="24,0,0,0">
+                                        <Button.ToolTip>
+                                            <TextBlock>
+                                                For a site that was set up in iVMS: reads the panels and offers one<LineBreak/>
+                                                group for each set of doors people already hold, with those people<LineBreak/>
+                                                in it — so the groups start out matching the doors, and Apply has<LineBreak/>
+                                                nothing to change. Rename the groups afterwards.
+                                            </TextBlock>
+                                        </Button.ToolTip>
+                                    </Button>
+                                </StackPanel>
+                                <TextBlock x:Name="GroupsPlanText" DockPanel.Dock="Top" TextWrapping="Wrap"
+                                           Margin="0,6,0,4"
+                                           Text="Press Compare with panels to see whether the doors match the groups."/>
+                                <DataGrid x:Name="GroupsPlanGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                                          CanUserAddRows="False">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Person" Width="160" Binding="{Binding Person}"/>
+                                        <DataGridTextColumn Header="Fob" Width="90" Binding="{Binding Fob}"/>
+                                        <DataGridTextColumn Header="Door panel" Width="130" Binding="{Binding Panel}"/>
+                                        <DataGridTextColumn Header="Opens now" Width="190" Binding="{Binding Now}"/>
+                                        <DataGridTextColumn Header="Groups say" Width="190" Binding="{Binding Wanted}"/>
+                                        <DataGridTextColumn Header="Apply would" Width="*" Binding="{Binding Change}"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
+                        </GroupBox>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="210"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="270"/>
+                            </Grid.ColumnDefinitions>
+
+                            <GroupBox Grid.Column="0" Header="1 · Groups">
+                                <DockPanel Margin="2">
+                                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                                        <Button x:Name="GroupNewButton" Content="New…" Click="OnGroupNew" Padding="8,2"/>
+                                        <Button x:Name="GroupRenameButton" Content="Rename…" Click="OnGroupRename" Padding="8,2" Margin="4,0,0,0"/>
+                                        <Button x:Name="GroupDeleteButton" Content="Delete" Click="OnGroupDelete" Padding="8,2" Margin="4,0,0,0"/>
+                                    </WrapPanel>
+                                    <ListBox x:Name="GroupsList" DisplayMemberPath="Label"
+                                             SelectionChanged="OnGroupSelected"/>
+                                </DockPanel>
+                            </GroupBox>
+
+                            <GroupBox Grid.Column="1" x:Name="GroupDoorsBox" Header="2 · Doors" Margin="6,0">
+                                <DockPanel Margin="2">
+                                    <TextBlock x:Name="GroupDoorsHint" DockPanel.Dock="Top" TextWrapping="Wrap"
+                                               Foreground="#555555" Margin="2,0,2,4"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="GroupDoorsPanel" Margin="2"/>
+                                    </ScrollViewer>
+                                </DockPanel>
+                            </GroupBox>
+
+                            <GroupBox Grid.Column="2" x:Name="GroupPeopleBox" Header="3 · People">
+                                <DockPanel Margin="2">
+                                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                                        <Button x:Name="GroupAddPeopleButton" Content="Add people…" Click="OnGroupAddPeople" Padding="8,2"
+                                                ToolTip="Pick from the people DVRTool already has a name for."/>
+                                        <Button x:Name="GroupNewPersonButton" Content="New person…" Click="OnGroupNewPerson" Padding="8,2" Margin="4,0,0,0"
+                                                ToolTip="Somebody new: their name and the number printed on their fob."/>
+                                        <Button x:Name="GroupRemovePeopleButton" Content="Remove" Click="OnGroupRemovePeople" Padding="8,2" Margin="4,0,0,0"
+                                                ToolTip="Takes the selected people out of this group. Their fob keeps working until you Apply."/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="GroupPeopleHint" DockPanel.Dock="Top" TextWrapping="Wrap"
+                                               Foreground="#555555" Margin="2,0,2,4"/>
+                                    <ListBox x:Name="GroupPeopleList" SelectionMode="Extended"
+                                             DisplayMemberPath="Label"/>
+                                </DockPanel>
+                            </GroupBox>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem x:Name="StorageTab" Header="Storage">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="How much video a recorder keeps: its disks, how far back each camera goes, and how many days that should last. Choose a recorder and press Load. Nothing changes unless you press Apply plan…"/>
                         <ToolBar DockPanel.Dock="Top">
                             <TextBlock Text="System " VerticalAlignment="Center"/>
                             <ComboBox x:Name="StorageDeviceCombo" Width="220"
@@ -819,8 +1229,10 @@
                         </Grid>
                     </DockPanel>
                 </TabItem>
-                <TabItem Header="Camera">
+                <TabItem x:Name="CameraTab" Header="Camera settings">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="Each camera's picture settings — resolution, frame rate, bitrate — and its name. Choose a recorder and press Load. Only the choices the camera itself offers are listed, and nothing changes until you press Apply."/>
                         <ToolBar DockPanel.Dock="Top">
                             <TextBlock Text="System " VerticalAlignment="Center"/>
                             <ComboBox x:Name="CameraDeviceCombo" Width="220"
@@ -953,8 +1365,10 @@
                     </DockPanel>
                 </TabItem>
 
-                <TabItem Header="Config">
+                <TabItem x:Name="ConfigTab" Header="Recorder settings">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="A recorder's own settings: its clock and time source, network ports and name. Choose a recorder and press Read. Fleet clocks checks every saved recorder's clock at once."/>
                         <ToolBar DockPanel.Dock="Top">
                             <TextBlock Text="System " VerticalAlignment="Center"/>
                             <ComboBox x:Name="ConfigDeviceCombo" Width="220"
@@ -1218,8 +1632,10 @@
                         </Grid>
                     </DockPanel>
                 </TabItem>
-                <TabItem Header="IP filter">
+                <TabItem x:Name="IpFilterTab" Header="IP filter">
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
+                                   Text="Block internet addresses from reaching a recorder. Press Read fleet to see each recorder's block list. DVRTool refuses any change that could lock you, or this computer, out."/>
                         <ToolBar DockPanel.Dock="Top">
                             <Button Content="Read fleet" Click="OnReadIpFilters" Padding="10,2">
                                 <Button.ToolTip>

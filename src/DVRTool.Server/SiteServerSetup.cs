@@ -4,11 +4,9 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
+using DVRTool.Core.Site;
 
 namespace DVRTool.Server;
-
-/// <summary>What Windows says about the site-server service right now.</summary>
-public sealed record SiteServiceState(bool Installed, bool Running, int? ProcessId, string StatusText);
 
 /// <summary>
 /// Installs and removes the site server as a Windows service: the service itself, its data
@@ -182,43 +180,7 @@ public static class SiteServerSetup
     }
 
     /// <summary>Whether the service exists and runs, and under which process.</summary>
-    public static SiteServiceState Query()
-    {
-        nint manager = OpenSCManager(null, null, ScManagerConnect);
-        if (manager == 0)
-            return new SiteServiceState(false, false, null, "the service manager could not be opened");
-        try
-        {
-            nint service = OpenService(manager, ServiceName, ServiceQueryStatus);
-            if (service == 0)
-                return new SiteServiceState(false, false, null, "not installed");
-            try
-            {
-                var status = new ServiceStatusProcess();
-                if (!QueryServiceStatusEx(service, 0, ref status, Marshal.SizeOf<ServiceStatusProcess>(), out _))
-                    return new SiteServiceState(true, false, null, "installed (state unreadable)");
-                bool running = status.CurrentState == 4; // SERVICE_RUNNING
-                string text = status.CurrentState switch
-                {
-                    1 => "stopped",
-                    2 => "starting",
-                    3 => "stopping",
-                    4 => "running",
-                    _ => $"state {status.CurrentState}",
-                };
-                return new SiteServiceState(true, running,
-                    status.ProcessId != 0 ? (int)status.ProcessId : null, text);
-            }
-            finally
-            {
-                CloseServiceHandle(service);
-            }
-        }
-        finally
-        {
-            CloseServiceHandle(manager);
-        }
-    }
+    public static SiteServiceState Query() => SiteService.Query();
 
     // ----- plumbing -----
 
@@ -242,27 +204,4 @@ public static class SiteServerSetup
             throw new InvalidOperationException(
                 $"{exe} {args[0]} failed (exit {process.ExitCode}): {output.Trim()}");
     }
-
-    private const uint ScManagerConnect = 0x0001;
-    private const uint ServiceQueryStatus = 0x0004;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ServiceStatusProcess
-    {
-        public uint ServiceType, CurrentState, ControlsAccepted, Win32ExitCode, ServiceSpecificExitCode,
-            CheckPoint, WaitHint, ProcessId, ServiceFlags;
-    }
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern nint OpenSCManager(string? machine, string? database, uint access);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern nint OpenService(nint manager, string name, uint access);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool QueryServiceStatusEx(nint service, int infoLevel,
-        ref ServiceStatusProcess status, int size, out int needed);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool CloseServiceHandle(nint handle);
 }

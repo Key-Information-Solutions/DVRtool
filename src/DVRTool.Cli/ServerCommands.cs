@@ -28,7 +28,7 @@ internal static class ServerCommands
           dvrtool server revoke --name "Front desk" | --id <id>
           dvrtool server status
           dvrtool server uninstall
-          dvrtool server run [--port N] [--data-dir <path>]
+          dvrtool server run [--port N] [--data-dir <path>] [--bind <ip>]
 
         Subcommands:
           install     Run once, from an elevated prompt, on the one PC that will hold the
@@ -111,6 +111,7 @@ internal static class ServerCommands
             if (ex is UnauthorizedAccessException)
                 Console.Error.WriteLine("       (the server's data folder is readable by administrators only — " +
                                         "use an elevated prompt)");
+            ReportError(opts, ex.Message);
             return 1;
         }
     }
@@ -269,6 +270,19 @@ internal static class ServerCommands
             ? $"No paired workstation matches '{which}'."
             : $"Revoked {removed} key(s) for '{which}'. That computer can no longer read or change the site data.");
         return removed == 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// <c>--error-out &lt;file&gt;</c>: the reason a verb failed, for a caller that cannot read
+    /// this console — DVRTool's own window starts these elevated, and an elevated child's
+    /// output cannot be captured, so without this it could only say "exit code 1".
+    /// </summary>
+    private static void ReportError(Dictionary<string, string> opts, string message)
+    {
+        if (Value(opts, "error-out") is not { Length: > 0 } path)
+            return;
+        try { WriteCodeFile(path, message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static bool RequireElevation(string verb)

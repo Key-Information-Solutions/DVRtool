@@ -43,6 +43,8 @@ build should not re-publish two self-contained apps every time.
 | Update policy | `HKLM\SOFTWARE\DVRTool\Updates\Enabled` = `UPDATES` (default 1); `UPDATES=0` disables self-update on this machine — see [updates.md](updates.md) |
 | Automatic updates | off by default; `AUTOUPDATE=1` turns them on (SYSTEM scheduled task "DVRTool Automatic Update" + `Auto` under `...\Updates`), `AUTOUPDATE=0` turns them off, unset leaves the machine's choice alone. Done by the `dvrtool setup post-install` / `pre-uninstall` custom actions (deferred, SYSTEM, `Return="ignore"`) — see [updates.md](updates.md#automatic-updates) |
 
+| Site server (optional) | **not installed by the MSI.** One PC per site runs `dvrtool server install` (or *Home → Site server…* in the app), which creates the `DVRToolSiteServer` service (LocalService), its data folder under `C:\ProgramData\DVRTool\site-server` and one firewall rule. The MSI only looks after it: a `ServiceControl` element stops it before files are replaced (deliberately no `Start` — a machine without the service must not fail the install), `dvrtool setup post-install` starts it again, and `setup pre-uninstall` removes the service and the rule. **The data folder is never deleted.** See [site-server.md](site-server.md) |
+
 Discovery key for scripts and other programs (64-bit view):
 
 ```

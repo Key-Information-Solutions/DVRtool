@@ -44,6 +44,46 @@ holding our files would leave a silent MSI half-applied until reboot. Hidden ins
 task has not been exercised live.
 Ed25519 comes from BouncyCastle (the net10.0 BCL has only the ML-DSA composites).
 
+**Site data, the site server and door groups** (2026-12-15, `docs/site-server.md`): door panels
+hold fob numbers and nothing else, so people's names, panel and door names and **door groups** live
+in one immutable document, `SiteData` (`src/DVRTool.Core/Site/`), behind `ISiteStore` — the local
+file (`LocalSiteStore`, `%LOCALAPPDATA%\DVRTool\site-data.json`) or the optional on-site server
+(`RemoteSiteStore` → `src/DVRTool.Server`, Kestrel inside `dvrtool.exe server run`, Windows service
+`DVRToolSiteServer` as LocalService, HTTPS 47601, self-signed cert **pinned by SHA-256 from the
+pairing code**, one bearer key per workstation stored hashed, roles `edit`/`read`, saves are
+GET → re-apply the *change* → PUT `If-Match`, 200 revisions kept). **The server never talks to a
+door panel and holds no device credential**; every workstation still needs the panels saved on it.
+CLI: `dvrtool server install | pair | keys | revoke | status | uninstall | run`, `dvrtool site
+status | connect | push | disconnect | export`; both front ends pair through `SitePairing`, which
+proves a pairing before saving it. The MSI does not install the service — it stops it for the file
+swap (`ServiceControl`, no `Start`), `setup post-install` restarts it, `setup pre-uninstall`
+removes it, and the data folder is never deleted. GUI: `MainWindow.Site.cs` owns `_site` /
+`ChangeSiteAsync(Func<SiteData,SiteData>)` — **always pass a change, never a document**, because
+the lambda is re-applied to the server's fresh copy on a conflict — and when the server is away the
+pages run **read-only from the cached copy**, with Apply refused. `DoorGroupPlan` (Core, pure) is
+the one arithmetic behind the **Door groups** page (`MainWindow.DoorGroups.cs`): **only people in
+at least one group are managed**; for them the groups are the whole truth (other doors are
+removed); an unreadable panel gets no write; an ended fob is left alone; a new card copies its
+window from the same fob elsewhere. Two traps that are handled in the GUI and must stay handled:
+taking somebody out of their **last** group stops managing them and does *not* close their doors
+(the page says so and points at Revoke), and **revoking a group member's fob also takes the fob off
+their name** (`SiteData.WithFobRevoked`, called by the GUI revoke and by `dvrtool access revoke`),
+or the next Apply would hand the doors back. *Apply to panels* is
+gated like the fob revoke (fresh read, default-No dialog listing closures first, identity re-check
+on the write connection, every card read back). The old Access tab is **Door codes & fobs** (names
+from `_site`, *Set name…*, iVMS import into the site data, one-off addresses in an expander; with
+no panel ticked it reads **all saved panels**). The window opens on **Home** (`MainWindow.Home.cs`)
+— tiles that only select a tab or open a dialog reachable elsewhere; tab code refers to tabs by
+`x:Name`, never by index. Every page opens with a one-line `PageIntro` saying what it is for and
+what to press first (the Live one is `LiveIntroText`, hidden with the toolbar in fullscreen); keep
+those lines true when a button is renamed. `DVRTOOL_PROFILE_DIR` (`AppProfile`) moves every per-user file under
+`<dir>\roaming` / `<dir>\local` for demos and tests (not the updater, not the downloaded SDK) —
+**use it for any GUI check, since the real profile connects to customer recorders on selection**.
+Verified over loopback (CLI and GUI: pair, push, offline copy, disconnect, a GUI edit saved);
+**not exercised live: the real service install, the two elevated GUI flows, an MSI upgrade over a
+running service, and Apply against a real panel.** One site per profile: a technician PC pools
+every saved panel into one local file.
+
 **Device ports:** The three ports an NVR record carries are per-vendor, not universal — the
 vendor SDK port is 8000 on Hikvision and **37777** on Dahua (`VendorPorts.Sdk` in
 `DVRTool.Core`, honoured by the GUI Add-NVR dialog, `dvrtool --sdk-port` and `dvrtool test`).
@@ -180,13 +220,15 @@ the lab recorder. One GUI trap: `ShowFleetMatrix` sets its own summary status, s
 before re-rendering the grid is overwritten — render first, then speak. **No real create has
 been fired yet**; everything else is verified live on Site A's pair (2026-09-17).
 
-**Access control:** Hikvision/OEM door panels are surfaced primarily in the GUI Access tab
-(`src/DVRTool.App`, `MainWindow.Access.cs`) for viewing rosters and importing cardholder names; the
+**Access control:** Hikvision/OEM door panels are surfaced primarily in the GUI **Door codes &
+fobs** tab (the "Access tab" until 2026-12-15; `src/DVRTool.App`, `MainWindow.Access.cs`) for viewing
+rosters and naming cardholders; the
 `access` CLI command group provides the same reads **plus** the gated writes (`grant`/`revoke`) for
 automation. The tab's one write is **Revoke…** (2026-09-15, `CardRevokePlan` in Core): re-read the
 fleet, confirm against a dialog that names every panel and door and defaults to No, write, read each
-fob back; `grant` stays CLI-only, since the door/right-plan pairing is the trap that silently makes a
-card that opens nothing. Panels are saveable devices since 2026-08-26 (`SavedDevice.Kind = "panel"` — SDK port
+fob back. A bare `grant` stays CLI-only, since the door/right-plan pairing is the trap that silently
+makes a card that opens nothing; the GUI's grants come only from **Door groups → Apply to panels**
+(2026-12-15, above), which writes through the same canaried `UpsertCardAsync`. Panels are saveable devices since 2026-08-26 (`SavedDevice.Kind = "panel"` — SDK port
 only, own credentials, serial-bound on first roster read); the Access tab reads saved panels plus
 ad-hoc typed addresses, and the GUI **Users tab** has two modes — DVR/NVR login accounts and
 Access-control cardholders — each a read-only matrix (row per user/fob, column per selected
@@ -201,12 +243,13 @@ cardholder names**, and `dwModifyParamType` plus the door/right-plan pairing are
 silently produce a card that never opens a door.
 
 **Name enrichment:** Because the panels hold no names, cardholder names are imported **one-way** from
-iVMS/NVMS. The primary surface is the GUI Access tab's "Cardholder names (from iVMS)" group (Import CSV /
-Import from iVMS database / Cache key / Clear map); the `access identity` verbs are the CLI/automation
+iVMS/NVMS, or typed (*Set name…*). The import surface is the Door codes & fobs tab's "Bring names
+over from iVMS-4200" expander (Import CSV / Import from iVMS database / Cache key / Clear map); the `access identity` verbs are the CLI/automation
 equivalent (`src/DVRTool.Vendors.HikvisionIvms`): `--import-csv` (the supported plaintext Person export —
 complete path), `--import-ivms` (reads the live SQLCipher DB and decodes each `Card.CardNo` directly to
 its fob via `IvmsCardCipher`, falling back to the unique-expiry join only for the rare card that does not
-decode — near-complete), `--capture-key`/`--where`/`--clear`. The map is cached in a DVRTool-owned file and
+decode — near-complete), `--capture-key`/`--where`/`--clear`. Names land in the **site data** (both
+front ends, via `SiteNames` / `ChangeSiteAsync`; `identity-map.json` is now only a mirror of it) and are
 applied automatically to the roster/find/export views in both front ends. The per-install SQLCipher key is
 supplied by the operator at runtime (flag / `IVMS_DB_KEY` / cached key file) — **never hardcoded**; no key
 capture (debugger) or write-back into iVMS is implemented. Read `docs/ivms-integration-findings.md` before

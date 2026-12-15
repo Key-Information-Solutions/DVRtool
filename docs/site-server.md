@@ -1,0 +1,200 @@
+# Site data, the site server and door groups
+
+*2026-12-15. Engine in `src/DVRTool.Core/Site/`, server in `src/DVRTool.Server/`, CLI verbs
+`dvrtool site …` and `dvrtool server …`, GUI in `MainWindow.Site.cs`, `MainWindow.DoorGroups.cs`,
+`MainWindow.Access.cs`, `MainWindow.Home.cs` and `SiteServerWindow`.*
+
+## 1. The problem this solves
+
+A Hikvision door panel stores a credential as **a fob number, a list of door numbers and a validity
+window**. It stores no person's name, no door name and no idea of a "group" — iVMS-4200 keeps all of
+that in its own database, on the one PC it is installed on. The moment a second computer needs to
+manage the doors, it has fob numbers and nothing else.
+
+DVRTool keeps that missing information itself, in one document called the **site data**:
+
+| In the site data | Example |
+|---|---|
+| People and their fobs | *Alex Rivera — fob 1002003* |
+| Door panels and what people call them | *Main building (192.0.2.221), 4 doors* |
+| Door names | *Main building, door 3 = "Server room"* |
+| Door groups: a set of doors, and who is in it | *Office staff → Front door + Staff entrance* |
+
+The site data lives in one of two places:
+
+* **This computer** (the default): `%LOCALAPPDATA%\DVRTool\site-data.json`. Nothing to set up; other
+  computers do not see it.
+* **A site server**: one always-on PC at the site runs the *DVRTool Site Server* Windows service, and
+  every workstation that is *paired* with it reads and saves the same document.
+
+Both are the same code path (`ISiteStore`: `LocalSiteStore`, `RemoteSiteStore`); the pages never know
+which one they are talking to, only whether it can be written right now.
+
+**The server never talks to a door panel and holds no device password.** It stores what the panels
+cannot. Each workstation still reads and writes the panels itself, with its own saved panel
+credentials — so a workstation that should manage doors needs the door panels saved on it
+(*Add a door panel…*), exactly as before.
+
+## 2. Setting it up
+
+### From the app
+
+*Home → Site server…* (also on both door pages).
+
+1. On the PC that will be the server: **Make this computer the site server…**. Windows asks for
+   administrator approval once; DVRTool installs the service, pairs this computer with it, and
+   offers to upload the names this computer already holds.
+2. Still on the server PC: type the other computer's name under **Add another computer** and press
+   **Create a pairing code…** (administrator approval again). Copy the code.
+3. On the other computer: *Home → Site server…*, paste the code, **Connect**.
+
+Each computer gets **its own** code. Tick *Look only* for a computer that should see names and groups
+but not change them.
+
+### From the command line (same thing, scriptable)
+
+```
+dvrtool server install --site-name "Main office"     # elevated, on the server PC
+dvrtool server pair --name "Front desk"              # elevated; prints a DVRTOOL-SITE-1.… code
+dvrtool site connect                                 # on the workstation; asks for the code
+dvrtool site push                                    # optional: upload this PC's local names
+dvrtool site status
+dvrtool server keys | revoke --name "Front desk" | status | uninstall
+```
+
+`dvrtool server run --bind 127.0.0.1 --port 47999 --data-dir <dir>` runs it in a console instead of
+as a service, for testing; `--bind` keeps it off the network.
+
+The install is done by the CLI rather than by the MSI because it is optional (one machine per site)
+and the service is just `dvrtool.exe server run`. The MSI's part is to **stop the service before
+replacing files and start it again afterwards** (`ServiceControl` + `dvrtool setup post-install`),
+and to remove it on uninstall (`setup pre-uninstall`) — the data folder is never deleted. The
+automatic updater does not count the service as "DVRTool is in use".
+
+## 3. What is on disk, and where
+
+| What | Where |
+|---|---|
+| Local site data (no server) | `%LOCALAPPDATA%\DVRTool\site-data.json` |
+| This computer's pairing (server URL, certificate fingerprint, DPAPI-protected key) | `%APPDATA%\DVRTool\site-server.json` |
+| Last copy read from the server (for offline viewing) | `%LOCALAPPDATA%\DVRTool\site-cache.json` |
+| Server: site data, last 200 revisions, keys, certificate, log | `C:\ProgramData\DVRTool\site-server\` (administrators, SYSTEM and the service only) |
+
+`DVRTOOL_PROFILE_DIR=<dir>` moves every per-user file of both front ends under `<dir>\roaming` and
+`<dir>\local` (`AppProfile` in Core). It exists for demos and tests — a clean profile that cannot
+touch real devices — and is **not** honoured by the updater or the downloaded SDK.
+
+Back the server up by copying its data folder, or `dvrtool site export --out site.json` from any
+paired workstation.
+
+## 4. How the server is secured
+
+* **HTTPS only**, on port **47601** by default, with a self-signed certificate the server makes on
+  first run. A pairing code carries that certificate's SHA-256 fingerprint and the workstation
+  **pins** it: nothing else is trusted, and no certificate authority is involved.
+* **One key per workstation.** The pairing code *is* the key (plus the server's address and
+  fingerprint), so it is handled like a password. The server stores only a SHA-256 hash of each key;
+  the workstation stores its key DPAPI-protected. `server revoke` cuts off one computer alone.
+* **Roles**: `edit`, or `read` (*Look only*). A read-only computer can see names and groups and can
+  neither change them nor use **Apply to panels**.
+* **Optimistic concurrency.** A save names the revision it was built from (`If-Match`); if another
+  workstation saved first, the client re-reads, re-applies the *change* (not its stale copy) and
+  tries again. Two people renaming different doors at once both win.
+* The service runs as **LocalService**, with write access to its one folder. The installer adds one
+  inbound firewall rule for the port.
+* It is designed for a **LAN**. Do not forward the port to the internet.
+
+## 5. When the server is away
+
+The pages keep working from the copy this computer saved last, **read-only**, and a red line at the
+top of each door page says so. A name typed into a stale copy would be lost or would overwrite a
+newer one, and doors applied from stale groups could hand back access somebody was taken out of — so
+editing and **Apply to panels** are switched off until the server answers again. The next action
+re-checks, so nothing needs to be restarted.
+
+## 6. Door groups
+
+*Door groups* page (`DoorGroupPlan` in Core is the arithmetic; it is pure and tested).
+
+1. **Groups** — New…, Rename…, Delete.
+2. **Doors** — every known panel with a tick box per door. The pencil names a door, *Rename…* names a
+   panel, **−/+** corrects how many doors a panel drives. Saved door panels appear here on their own.
+3. **People** — *Add people…* picks from the names DVRTool already has; *New person…* takes a name
+   and the number printed on a fob.
+4. **Check against the door panels** — *Compare with panels* reads every saved panel and lists every
+   difference; **Apply to panels…** writes them.
+
+Nothing on this page reaches a door until **Apply to panels…**. Apply re-reads the site data and
+every saved panel, rebuilds the plan from that fresh read, shows a confirmation that defaults to
+**No** and lists the changes that *close* a door first, re-checks each panel's serial number on the
+write connection, writes, **reads every card back**, and then shows what is still different.
+
+### The rules
+
+* **Only people who are in at least one group are managed.** A fob nobody has put in a group is never
+  written. That is what makes it safe to start using groups on a site that was set up in iVMS:
+  nothing changes for a person until somebody deliberately puts them in a group.
+* **For a person who is in a group, the groups are the whole truth.** Doors they hold that none of
+  their groups lists are taken away — on every panel that was read. The confirmation counts these.
+* **Taking somebody out of their last group does not take their doors away** — it stops managing
+  them. The page says so at that moment. To remove access, **Revoke…** the fob on *Door codes &
+  fobs*.
+* **Revoking a fob that belongs to a group member also takes the fob off their name** — from the
+  app's *Revoke…* and from `dvrtool access revoke` alike (`SiteData.WithFobRevoked`) — so the next
+  Apply does not hand it back. If the site data cannot be written at that moment (server away, or a
+  look-only computer) the panels are still written and both front ends say, loudly, that the name
+  still has to come off. They keep their place in the groups for a replacement fob: name the
+  new fob with the same person's name (*Set name…*) and Apply.
+* **A panel that could not be read gets no write** — no grant and no revoke — and is named as
+  PARTIAL. "In step" is never concluded from a failed read. A panel with doors in a group that is
+  not saved on this computer is reported the same way.
+* **A fob whose end date has passed is reported and left alone.** Renewing access somebody set to end
+  is a decision, not a side effect.
+* **A new card copies its validity window from the same fob on another panel**, so a person's fob
+  ends on the same day everywhere; with none to copy it runs ten years from now
+  (`AccessProvisioner.DefaultValidity`). An existing card is written back as it was read, with only
+  its doors changed.
+
+### Starting on a site that already has fobs
+
+*Suggest groups from the panels…* reads the panels and offers one group per distinct set of doors
+that fobs hold today, with those fob-holders in it. Groups made this way describe the site exactly
+as it is, so Compare should report no differences; rename them afterwards. It refuses when any panel
+could not be read (a group made from half of somebody's doors would take the other half away), and
+an unnamed fob becomes a person called "Fob 12345" until *Set name…* fixes it.
+
+## 7. Door codes & fobs
+
+The old Access tab. *Load fobs* reads the picked panels — **all saved panels when none is ticked** —
+and the list shows names, panel names, door names and the groups each person is in, all from the
+site data. *Set name…* names the selected fob (a site-data change; nothing goes to a panel; a name
+that exactly matches one existing person adds the fob to them). *Revoke…* is unchanged in how it is
+gated. The iVMS import and one-off panel addresses are in two expanders at the bottom, closed until
+needed; an import now lands in the site data, so on a shared site one import serves every computer.
+
+The identity map file (`identity-map.json`) is still written as a mirror of the names, for scripts
+that read it; the site data is the source.
+
+## 8. Home, and the first line of every page
+
+Every page starts with one grey line that says what the page is for and what to press first.
+
+Home is the first tab. *Cameras*: Live view, Recording playback & download, Camera users. *Access control*:
+Door codes & fobs, Door groups. *Setup & maintenance*: Add a device, Storage & retention, Camera
+settings, Recorder settings, IP filter, Site server, Updates & about. Each tile selects a tab or
+opens a dialog that is also reachable elsewhere — nothing lives only on Home.
+
+## 9. Known limits
+
+* **One site per profile.** A technician's workstation that holds several customers' panels pools
+  them in one local site-data file. Pair with the customer's site server, or give each customer its
+  own profile with `DVRTOOL_PROFILE_DIR`.
+* Door groups are GUI-only; the CLI has no `groups` verbs yet (`dvrtool site export` reads them).
+  The older `access onboard | offboard | reconcile` verbs still work from the policy file and are
+  independent of door groups.
+* Groups carry doors, not schedules: every grant is on the panel's 24×7 plan.
+* **Not yet exercised live** (2026-12-15): `server install` as a real service (service, firewall
+  rule, folder permissions), the two elevated flows in the Site server window, an MSI upgrade over a
+  running service, and **Apply to panels** against a real panel. Verified: the server over loopback
+  from the CLI and the GUI (pair, push, read, offline copy, disconnect), GUI edits saved to the
+  site data, and the planner's rules in unit tests.

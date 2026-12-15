@@ -149,6 +149,13 @@ public partial class MainWindow
         ExitFullScreenIfLeavingLiveTab();
         if (IsPlaybackTabVisible && _playbackDirty)
             _ = LoadPlaybackDayAsync();
+
+        // The door pages show the site's names and groups; on a shared site another computer
+        // may have changed them since this one last looked.
+        if (ReferenceEquals(MainTabs.SelectedItem, DoorGroupsTab))
+            _ = EnsureSitePanelsAsync();
+        else if (ReferenceEquals(MainTabs.SelectedItem, AccessTab) && _siteStore is DVRTool.Core.Site.RemoteSiteStore)
+            _ = RefreshSiteAsync();
     }
 
     private bool IsPlaybackTabVisible => ReferenceEquals(MainTabs.SelectedItem, PlaybackTab);

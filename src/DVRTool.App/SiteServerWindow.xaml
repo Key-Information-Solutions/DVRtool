@@ -1,0 +1,83 @@
+<Window x:Class="DVRTool.App.SiteServerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Site server" Width="620" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel Margin="16">
+        <TextBlock TextWrapping="Wrap">
+            Door panels remember fob numbers and nothing else. The <Bold>names of people</Bold>, the
+            <Bold>names of doors</Bold> and the <Bold>door groups</Bold> are kept by DVRTool.
+            A site server is one always-on computer at the site that keeps them, so every computer
+            running DVRTool shows the same names and groups — instead of only the one where they
+            were typed in.
+        </TextBlock>
+
+        <!-- Where this computer stands right now. -->
+        <Border Background="#F2F5F8" BorderBrush="#C9D1DA" BorderThickness="1" CornerRadius="4"
+                Padding="12,8" Margin="0,12,0,0">
+            <DockPanel>
+                <Button x:Name="DisconnectButton" DockPanel.Dock="Right" Content="Disconnect…"
+                        Padding="10,3" VerticalAlignment="Center" Click="OnDisconnect"
+                        Visibility="Collapsed"/>
+                <StackPanel>
+                    <TextBlock x:Name="StatusLine" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="StatusDetail" Foreground="#555555" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <GroupBox x:Name="ConnectBox" Header="Connect this computer to the site's server" Margin="0,12,0,0">
+            <StackPanel Margin="6">
+                <TextBlock TextWrapping="Wrap" Foreground="#555555">
+                    Paste the pairing code made on the computer that runs the site server
+                    (it starts with DVRTOOL-SITE-). Each computer gets its own code.
+                </TextBlock>
+                <DockPanel Margin="0,6,0,0">
+                    <Button x:Name="ConnectButton" DockPanel.Dock="Right" Content="Connect"
+                            Padding="14,3" Margin="6,0,0,0" FontWeight="Bold" Click="OnConnect"/>
+                    <Button DockPanel.Dock="Right" Content="Paste" Padding="10,3" Margin="6,0,0,0"
+                            Click="OnPasteCode"/>
+                    <TextBox x:Name="CodeBox" VerticalContentAlignment="Center"/>
+                </DockPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Header="Run the site server on this computer" Margin="0,12,0,0">
+            <StackPanel Margin="6">
+                <TextBlock x:Name="HostText" TextWrapping="Wrap" Foreground="#555555"/>
+                <Button x:Name="HostInstallButton" Content="Make this computer the site server…"
+                        HorizontalAlignment="Left" Padding="12,4" Margin="0,8,0,0" Click="OnHostInstall"/>
+
+                <StackPanel x:Name="HostPairPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                    <TextBlock FontWeight="SemiBold" Text="Add another computer"/>
+                    <DockPanel Margin="0,4,0,0">
+                        <Button x:Name="PairButton" DockPanel.Dock="Right" Content="Create a pairing code…"
+                                Padding="12,3" Margin="6,0,0,0" Click="OnCreateCode"/>
+                        <TextBlock DockPanel.Dock="Left" Text="Its name " VerticalAlignment="Center"/>
+                        <TextBox x:Name="PairNameBox" VerticalContentAlignment="Center"
+                                 ToolTip="What to call that computer — “Front desk”, “Manager's office”. It is how you will recognise its key later."/>
+                    </DockPanel>
+                    <CheckBox x:Name="PairReadOnlyBox" Margin="0,6,0,0"
+                              Content="Look only — that computer can see names and groups but not change them"/>
+                    <StackPanel x:Name="PairResultPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="PairResultText" TextWrapping="Wrap"/>
+                        <DockPanel Margin="0,4,0,0">
+                            <Button DockPanel.Dock="Right" Content="Copy" Padding="12,3" Margin="6,0,0,0"
+                                    VerticalAlignment="Top" Click="OnCopyCode"/>
+                            <TextBox x:Name="PairCodeBox" IsReadOnly="True" TextWrapping="Wrap"
+                                     FontFamily="Consolas" FontSize="11" MaxHeight="64"
+                                     VerticalScrollBarVisibility="Auto"/>
+                        </DockPanel>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <TextBlock x:Name="Note" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#8a4b00"
+                   Visibility="Collapsed"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="Close" Padding="14,4" IsCancel="True"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

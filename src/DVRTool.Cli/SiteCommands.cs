@@ -27,7 +27,8 @@ internal static class SiteCommands
           push        Copies what this computer has been holding locally — the imported
                       names, door names, groups — up to the site server. A merge: nothing
                       already on the server is overwritten.
-          disconnect  Forgets the pairing; this computer goes back to its own local data.
+          disconnect  Forgets the pairing; this computer goes back to its own local data,
+                      which starts as a copy of what the server held.
           export      Writes the current site data to a JSON file.
 
         Without a pairing, site data is a file on this computer and other workstations do
@@ -63,9 +64,10 @@ internal static class SiteCommands
                         Console.WriteLine("This computer is not paired with a site server.");
                         return 0;
                     }
-                    SiteConnectionStore.Clear();
+                    bool kept = await SitePairing.DisconnectAsync(ct);
                     Console.WriteLine("Disconnected. This computer now uses its own local site data " +
-                                      $"({LocalSiteStore.DefaultPath}).");
+                                      $"({LocalSiteStore.DefaultPath})" +
+                                      (kept ? ", which starts as a copy of what the server held." : "."));
                     return 0;
                 case "export":
                 {
@@ -126,20 +128,16 @@ internal static class SiteCommands
             return 2;
         }
 
-        // Prove the pairing works before saving it: a code for a server that is off, or one
-        // that has since been revoked, should fail here and leave the old setup in place.
-        using var remote = new RemoteSiteStore(connection);
-        var info = await remote.GetInfoAsync(ct);
-        var data = await remote.LoadAsync(ct);
-        SiteConnectionStore.Save(connection with { SiteName = info.SiteName.Length > 0 ? info.SiteName : connection.SiteName });
-        SiteStores.MirrorNames(data);
+        // Proven before it is saved: a code for a server that is off, or one that has since
+        // been revoked, fails here and leaves the old setup in place (SitePairing).
+        var paired = await SitePairing.ConnectAsync(code, ct);
+        var (info, data, local) = (paired.Info, paired.Server, paired.Local);
 
         Console.WriteLine($"Paired with {connection.Url} as \"{info.KeyName}\" " +
                           $"({(info.CanWrite ? "can edit" : "read-only")}).");
         Console.WriteLine($"The server holds {data.People.Count} people, {data.Groups.Count} groups and " +
                           $"{data.Doors.Count} door names.");
-        var local = await new LocalSiteStore().LoadAsync(ct);
-        if (!local.IsEmpty && info.CanWrite)
+        if (paired.HasLocalDataToOffer)
             Console.WriteLine($"This computer was holding {local.People.Count} people and {local.Groups.Count} " +
                               "groups of its own — `dvrtool site push` copies them up to the server.");
         return 0;

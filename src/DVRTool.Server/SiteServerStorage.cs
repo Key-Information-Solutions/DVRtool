@@ -337,8 +337,8 @@ public sealed class SiteServerStorage
 
 public static class SiteServerDefaults
 {
-    public const int Port = 47601;
-    public const string ServiceName = "DVRToolSiteServer";
+    public const int Port = DVRTool.Core.Site.SiteService.DefaultPort;
+    public const string ServiceName = DVRTool.Core.Site.SiteService.Name;
 
     public static string DataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),

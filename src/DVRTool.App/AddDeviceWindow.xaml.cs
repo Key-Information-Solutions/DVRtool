@@ -35,6 +35,19 @@ public partial class AddDeviceWindow : Window
 
     public SavedDevice? Result { get; private set; }
 
+    /// <summary>
+    /// Opens the dialog on "Door access panel" instead of a recorder — for the door pages,
+    /// where a recorder is never what the operator came to add. Still switchable.
+    /// </summary>
+    public bool StartAsPanel
+    {
+        init
+        {
+            if (value)
+                KindCombo.SelectedIndex = 1;
+        }
+    }
+
     public AddDeviceWindow(IEnumerable<SavedDevice>? fleet = null)
     {
         InitializeComponent();

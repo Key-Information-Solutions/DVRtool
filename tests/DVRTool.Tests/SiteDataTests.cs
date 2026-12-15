@@ -160,6 +160,34 @@ public class SiteDataTests
     }
 
     [Fact]
+    public void A_revoked_fob_comes_off_a_group_member_and_leaves_everybody_else_alone()
+    {
+        var staff = Group("Staff", ("SER-A", 1));
+        var site = TwoPanels().WithGroup(staff)
+            .WithFobName("1001", "Ada Example")
+            .WithFobName("2002", "Grace Sample");
+        var grace = site.PersonForFob("2002")!;
+        site = site.WithPerson(grace with { GroupIds = [staff.Id] });
+
+        // In a group: the fob goes, or the next Apply would hand its doors back. She stays a
+        // member, ready for a replacement fob.
+        var afterGrace = site.WithFobRevoked("0002002", out var holder);
+        Assert.Equal("Grace Sample", holder?.Name);
+        var member = afterGrace.Person(grace.Id)!;
+        Assert.Empty(member.Fobs);
+        Assert.Equal([staff.Id], member.GroupIds);
+
+        // In no group: nothing manages this fob, so its name is kept.
+        var afterAda = site.WithFobRevoked("1001", out holder);
+        Assert.Null(holder);
+        Assert.Same(site, afterAda);
+
+        // Nobody's fob at all.
+        Assert.Same(site, site.WithFobRevoked("9999", out holder));
+        Assert.Null(holder);
+    }
+
+    [Fact]
     public void An_imported_name_map_becomes_people_and_round_trips_back_to_the_same_map()
     {
         var map = IdentityMap.Build(

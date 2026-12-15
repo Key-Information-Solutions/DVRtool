@@ -77,6 +77,7 @@ public partial class MainWindow : Window
         foreach (var device in DeviceStore.Load())
             _devices.Add(device);
         DeviceList.ItemsSource = _devices;
+        _devices.CollectionChanged += (_, _) => OnDevicesChanged();
         InitializeUsersTab();
 
         InitializeAccessTab();
@@ -94,6 +95,11 @@ public partial class MainWindow : Window
 
         if (_devices.Count > 0)
             DeviceList.SelectedIndex = 0;
+        RenderHome();
+
+        // Names, door names and groups for the access pages: this computer's file, or the
+        // site server. Not awaited — a server that is away must not hold the window up.
+        _ = RefreshSiteAsync();
 
         // Quiet daily check for a newer release; shows the banner only when one is available.
         StartAutomaticUpdateCheck();
@@ -225,9 +231,15 @@ public partial class MainWindow : Window
 
     // ----- device management -----
 
-    private void OnAddDevice(object sender, RoutedEventArgs e)
+    private void OnAddDevice(object sender, RoutedEventArgs e) => AddDevice(asDoorPanel: false);
+
+    /// <summary>
+    /// The Add device dialog, opened on the kind the operator was heading for: the door pages
+    /// ask for a door panel, everything else for a recorder. Either can still be switched.
+    /// </summary>
+    private void AddDevice(bool asDoorPanel)
     {
-        var dialog = new AddDeviceWindow(_devices) { Owner = this };
+        var dialog = new AddDeviceWindow(_devices) { Owner = this, StartAsPanel = asDoorPanel };
         if (dialog.ShowDialog() == true && dialog.Result is not null)
         {
             _devices.Add(dialog.Result);
@@ -918,8 +930,11 @@ public partial class MainWindow : Window
 
         BindPanelSerials(roster, entries);
 
-        var map = TryLoadIdentityMap();
-        var enriched = map is null ? roster : roster.EnrichWith(map);
+        // Names are the site's (this computer's file, or the site server) — the same ones the
+        // Door codes & fobs page shows.
+        if (!_siteLoaded)
+            await RefreshSiteAsync();
+        var enriched = WithNames(roster);
 
         // Column headers and status prose wear the record names; the join underneath stays
         // on the port-qualified labels every card is stamped with. TryAdd, not ToDictionary:

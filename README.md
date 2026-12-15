@@ -38,14 +38,27 @@ door-access writes.
 - `src/DVRTool.Vendors.HikvisionAccess` — door-panel driver, riding the SDK project above
   (no HTTP: these controllers run no web server)
 - `src/DVRTool.Vendors.HikvisionIvms` — one-way iVMS → DVRTool name-enrichment reader (SQLCipher)
+- `src/DVRTool.Server` — the optional on-site server (Kestrel inside `dvrtool server run`) that
+  shares people's names, door names and door groups between workstations; see
+  [docs/site-server.md](docs/site-server.md)
 - `tests/DVRTool.Tests` — unit tests against canned NVR responses
 
 ## The desktop app
 
-`DVRTool.App` is the everyday operator surface. The left panel lists the saved NVRs and,
-below them, the channels of whichever one is selected; the tabs on the right — **Live**,
-**Fisheye**, **Playback / Export**, **Users**, **Access**, **Storage** and **Config** — are the
-work. Every export, remux,
+`DVRTool.App` is the everyday operator surface. It opens on **Home**, a page of tasks to click:
+*Cameras* (Live view, Recording playback & download, Camera users), *Access control* (Door codes &
+fobs, Door groups) and *Setup & maintenance*. The left panel lists the saved recorders and door
+panels and, below them, the channels of whichever recorder is selected; the tabs along the top —
+**Home**, **Live view**, **Playback & download**, **Camera users**, **Door codes & fobs**,
+**Door groups**, **Storage**, **Camera settings**, **Recorder settings** and **IP filter** — go to
+the same places as the Home tiles.
+
+Door panels store fob numbers and nothing else, so the names of people and doors, and the door
+groups, are kept by DVRTool — on this computer, or on a **site server** every workstation at the
+site shares (*Home → Site server…*). [docs/site-server.md](docs/site-server.md) covers the server,
+the door groups and their rules.
+
+Every export, remux,
 overwrite check and name-enrichment step runs through the same `DVRTool.Core` engine the
 CLI uses, so the behavior is identical whichever front end you reach for — the app is not
 a lesser path.

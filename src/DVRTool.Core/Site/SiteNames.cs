@@ -50,6 +50,33 @@ public static class SiteNames
         ChangeAsync(site => site.WithoutFob(fob), ct);
 
     /// <summary>
+    /// Call after a fob was revoked at the panels (<see cref="SiteData.WithFobRevoked"/>).
+    /// </summary>
+    /// <returns>The group member the fob was taken off, or null when nobody in a group held it.</returns>
+    public static async Task<string?> ForgetRevokedFobAsync(string fob, CancellationToken ct = default)
+    {
+        var store = SiteStores.Open();
+        try
+        {
+            string? name = null;
+            var after = await store.UpdateAsync(site =>
+            {
+                // Assigned on every pass: a shared store re-applies this to a fresh copy.
+                var next = site.WithFobRevoked(fob, out var holder);
+                name = holder?.Name;
+                return next;
+            }, ct).ConfigureAwait(false);
+            if (name is not null)
+                SiteStores.MirrorNames(after);
+            return name;
+        }
+        finally
+        {
+            (store as IDisposable)?.Dispose();
+        }
+    }
+
+    /// <summary>
     /// Forgets every name that is not holding a door group together. Refused on a shared site:
     /// one workstation does not get to empty everybody's list.
     /// </summary>

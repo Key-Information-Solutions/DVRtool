@@ -102,6 +102,7 @@ public partial class MainWindow
         SidePanelSplitterColumn.Width = new GridLength(0);
         MainStatusBar.Visibility = Visibility.Collapsed;
         LiveToolBar.Visibility = Visibility.Collapsed;
+        LiveIntroText.Visibility = Visibility.Collapsed;
         DewarpToolBars.Visibility = Visibility.Collapsed;
         DewarpStatusText.Visibility = Visibility.Collapsed;
         MainTabs.Margin = new Thickness(0);
@@ -139,6 +140,7 @@ public partial class MainWindow
         DewarpStatusText.Visibility = _preFullScreenDewarpHint;
         DewarpToolBars.Visibility = _preFullScreenDewarpChrome;
         LiveToolBar.Visibility = Visibility.Visible;
+        LiveIntroText.Visibility = Visibility.Visible;
         MainStatusBar.Visibility = Visibility.Visible;
         SidePanelColumn.Width = _preFullScreenSideWidth;
         SidePanelSplitterColumn.Width = _preFullScreenSplitterWidth;
