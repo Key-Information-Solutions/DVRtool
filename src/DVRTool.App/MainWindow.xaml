@@ -729,7 +729,7 @@
                 <TabItem x:Name="AccessTab" Header="Door codes &amp; fobs">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
-                                   Text="Everybody who can open a door: their fobs and door codes, their groups, and what they open on every panel. Press Load fobs to read the panels; double-click a person to change them, or Add person… for somebody new."/>
+                                   Text="Everybody who can open a door: their fobs and door codes, their groups, and what they open on every panel. The panels are read when the page first opens (Load fobs reads them again); double-click a person to change them, right-click to edit or delete, or Add person… for somebody new."/>
 
                         <!-- Where the names come from: this computer, or the site server. MainWindow.Site.cs. -->
                         <DockPanel DockPanel.Dock="Top" Margin="2,0,2,4">
@@ -755,7 +755,7 @@
                             </local:DevicePicker>
                             <Button Content="Load fobs" Click="OnLoadRoster" Margin="8,0,0,0" Padding="14,3"
                                     FontWeight="Bold"
-                                    ToolTip="Reads every fob from the door panels. Nothing is changed."/>
+                                    ToolTip="Reads every fob from the door panels again. Nothing is changed. The page reads them by itself when it first opens and after every change made here, so this is for picking up a change made somewhere else."/>
                             <Button Content="Add a door panel…" Click="OnAddDoorPanel" Margin="8,0,0,0" Padding="10,3"
                                     ToolTip="Save a door panel's address and password so it can be read from here."/>
                             <TextBlock Text="Find " VerticalAlignment="Center" Margin="24,0,0,0"/>
@@ -798,7 +798,7 @@
                                 </Button.ToolTip>
                             </Button>
                             <TextBlock VerticalAlignment="Center" Margin="10,0,0,0" Foreground="Gray"
-                                       Text="Double-click a person to change their fobs, door codes or groups."/>
+                                       Text="Double-click a person to change them; right-click to edit or delete (Ctrl/Shift-click to pick several)."/>
                         </StackPanel>
 
                         <!-- One-time and technician-only controls, closed until somebody needs them. -->
@@ -906,9 +906,19 @@
 
                         <Grid Margin="0,4">
                             <DataGrid x:Name="AccessGrid" AutoGenerateColumns="False" IsReadOnly="True"
-                                      CanUserAddRows="False" SelectionMode="Single"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended"
                                       SelectionChanged="OnAccessRowSelected"
-                                      MouseDoubleClick="OnAccessRowDoubleClick">
+                                      MouseDoubleClick="OnAccessRowDoubleClick"
+                                      PreviewMouseRightButtonDown="OnAccessGridRightButtonDown"
+                                      PreviewKeyDown="OnAccessGridKeyDown"
+                                      ContextMenuOpening="OnAccessMenuOpening">
+                                <!-- Right-click: Edit… for one line, Delete… for one or many (no bulk edit). MainWindow.People.cs. -->
+                                <DataGrid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="AccessEditMenuItem" Header="Edit…" Click="OnAccessMenuEdit"/>
+                                        <MenuItem x:Name="AccessDeleteMenuItem" Header="Delete…" Click="OnAccessMenuDelete"/>
+                                    </ContextMenu>
+                                </DataGrid.ContextMenu>
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Name" Width="170"
                                                         Binding="{Binding Name}"/>

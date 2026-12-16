@@ -29,7 +29,7 @@ public partial class MainWindow
 
     private async void OnOpenPerson(object sender, RoutedEventArgs e)
     {
-        if (AccessGrid.SelectedItem is PersonRow row)
+        if (AccessGrid.SelectedItems.Count == 1 && AccessGrid.SelectedItem is PersonRow row)
             await OpenPersonAsync(row);
     }
 
@@ -59,7 +59,7 @@ public partial class MainWindow
         string? startFob = row is { PersonId: null, Fobs.Count: > 0 } ? row.Fobs[0] : null;
 
         var window = new PersonWindow(_site, person, startFob, FobStatus, SavePersonAsync,
-            SiteCanWrite, _siteProblem) { Owner = this };
+            RemovePersonFromWindowAsync, SiteCanWrite, _siteProblem) { Owner = this };
         window.ShowDialog();
     }
 
@@ -67,7 +67,9 @@ public partial class MainWindow
     private string FobStatus(string fob)
     {
         if (_accessRoster is not { } roster)
-            return "Press Load fobs on the page to see what this opens.";
+            return _rosterLoading
+                ? "Loading doors…"
+                : "Press Load fobs on the page to see what this opens.";
         if (roster.FindCard(fob) is not { } entry)
             return roster.IsPartial
                 ? "Not on any panel that answered."
@@ -322,6 +324,252 @@ public partial class MainWindow
         text += "Press Compare with panels on the Door groups page to see where things stand.";
         SetStatus($"Saved {edit.Name}; the door panels are not all as asked — see the message.");
         Tell(this, text, MessageBoxImage.Warning);
+    }
+
+    // ----- removing people: right-click Delete…, the Delete key, the Person window's Delete person… -----
+
+    private IReadOnlyList<PersonRow> SelectedPersonRows() => AccessGrid.SelectedItems.OfType<PersonRow>().ToList();
+
+    /// <summary>A right-click picks the line under the pointer unless it is already part of the selection.</summary>
+    private void OnAccessGridRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(AccessGrid, e.OriginalSource as DependencyObject) is not DataGridRow row)
+            return;
+        if (!row.IsSelected)
+        {
+            AccessGrid.SelectedItems.Clear();
+            row.IsSelected = true;
+        }
+        row.Focus();
+    }
+
+    private void OnAccessMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        int count = SelectedPersonRows().Count;
+        if (count == 0)
+        {
+            e.Handled = true; // nothing under the pointer: no menu
+            return;
+        }
+        // No bulk edit: with several lines picked the only choice is Delete.
+        AccessEditMenuItem.Visibility = count == 1 ? Visibility.Visible : Visibility.Collapsed;
+        AccessDeleteMenuItem.Header = count == 1 ? "Delete…" : $"Delete {count}…";
+    }
+
+    private async void OnAccessMenuEdit(object sender, RoutedEventArgs e)
+    {
+        if (SelectedPersonRows() is [var row])
+            await OpenPersonAsync(row);
+    }
+
+    private async void OnAccessMenuDelete(object sender, RoutedEventArgs e) =>
+        await RemoveRowsAsync(this, SelectedPersonRows());
+
+    private async void OnAccessGridKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete || SelectedPersonRows() is not { Count: > 0 } rows)
+            return;
+        e.Handled = true;
+        await RemoveRowsAsync(this, rows);
+    }
+
+    /// <summary>The Person window's Delete person…: true when they were removed and the window may close.</summary>
+    private async Task<bool> RemovePersonFromWindowAsync(Window owner, string personId)
+    {
+        if (_site.Person(personId) is not { } person)
+        {
+            Tell(owner, "That person is no longer in the site data.");
+            return true;
+        }
+        return await RemoveRowsAsync(owner,
+            [new PersonRow(person.Id, person.Name, person.Fobs, "", "", "", "")]);
+    }
+
+    private async Task<bool> RemoveRowsAsync(Window owner, IReadOnlyList<PersonRow> rows)
+    {
+        if (rows.Count == 0)
+            return false;
+        bool removed = false;
+        await RunAccessWorkAsync(async ct => removed = await RemoveCoreAsync(owner, rows, ct));
+        return removed;
+    }
+
+    /// <summary>
+    /// Removes people (and unnamed fobs) from every door and panel: read every panel afresh,
+    /// ask with every identity and number that stops working, revoke each fob wherever it still
+    /// works (re-identified, <see cref="DoorChange.MovedSince"/>, read back), and only then take
+    /// the people out of the site data — all but those whose revoke did not take, so a fob that
+    /// still opens a door keeps its name.
+    /// </summary>
+    private async Task<bool> RemoveCoreAsync(Window owner, IReadOnlyList<PersonRow> rows, CancellationToken ct)
+    {
+        int gen = ++_accessGen;
+        if (!_siteLoaded || _siteProblem is not null)
+            await RefreshSiteAsync();
+
+        // From the site's current copy: another computer may have changed their fobs since the list was drawn.
+        var targets = new List<RemovalTarget>();
+        foreach (var row in rows)
+        {
+            if (row.PersonId is null)
+                targets.Add(new RemovalTarget(null, "", row.Fobs));
+            else if (_site.Person(row.PersonId) is { } person)
+                targets.Add(new RemovalTarget(person.Id, person.Name, person.Fobs));
+        }
+        if (targets.Count == 0)
+        {
+            SetStatus("Nobody to remove — the list has been redrawn.");
+            RenderRoster();
+            return false;
+        }
+        if (targets.Any(t => t.PersonId is not null) && !SiteCanWrite)
+        {
+            Tell(owner, _siteProblem ?? "This computer can look at the site's names but not change them.");
+            return false;
+        }
+
+        bool anyFob = targets.Any(t => t.Fobs.Count > 0);
+        if (!anyFob)
+        {
+            // Names only — nothing a panel holds.
+            if (!RemovePeopleWindow.Ask(owner, targets, null, "Nothing is written to a door panel."))
+                return CanceledRemoval();
+            return await SaveRemovalAsync(targets, keep: []);
+        }
+
+        if (!TryGetAllPanelSettings(out var settings))
+        {
+            if (targets.All(t => t.PersonId is null))
+            {
+                Tell(owner, "No door panels are saved on this computer, so the fob cannot be turned off from here.");
+                return false;
+            }
+            if (!RemovePeopleWindow.Ask(owner, targets,
+                    "No door panels are saved on this computer — these fobs and codes are NOT turned off. " +
+                    "Only the names are removed; whatever the numbers open now they keep opening.",
+                    "Nothing is written to a door panel."))
+                return CanceledRemoval();
+            return await SaveRemovalAsync(targets, keep: []);
+        }
+
+        DoorGroupPlan plan;
+        try
+        {
+            SetStatus($"Reading {Plural(settings.Panels.Count, "door panel", "door panels")} before removing …");
+            var roster = await ReadRosterAsync(settings, ct);
+            if (gen != _accessGen)
+                return false;
+            BindPanelSerials(roster, settings.Panels);
+            await RegisterRosterAsync(roster, settings.Panels);
+            ShowRoster(roster);
+            plan = PersonRemoval.Plan(_site, targets, roster);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Tell(owner, $"The door panels could not be read, so nobody was removed: {Shorten(ex.Message)}");
+            return false;
+        }
+        if (_cleanupStarted)
+            return false;
+
+        string? warning = plan.IsPartial
+            ? "PARTIAL — " + string.Join(", ", plan.UnreadablePanels.Concat(plan.PanelsNotRead)) +
+              " could not be read; nothing is written there, and a fob may keep working there."
+            : null;
+        string footer = plan.HasWork
+            ? $"Turns off {Plural(plan.Changes.Count, "fob", "fobs")} across " +
+              $"{Plural(plan.Changes.Select(c => c.PanelLabel).Distinct(StringComparer.OrdinalIgnoreCase).Count(), "door panel", "door panels")}; " +
+              "each is read back from its panel and reported. Nobody else's fob is touched."
+            : "None of these numbers is switched on at a panel that answered, so nothing is written to a door panel.";
+        if (!RemovePeopleWindow.Ask(owner, targets, warning, footer))
+            return CanceledRemoval();
+
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        if (plan.HasWork)
+        {
+            try
+            {
+                SetStatus($"Turning off {Plural(plan.Changes.Count, "fob", "fobs")} …");
+                var outcomes = await ApplyGroupPlanAsync(settings, plan, ct);
+                foreach (var failed in outcomes.Where(o => !o.Ok && o.Change.PersonId.Length > 0))
+                    keep.Add(failed.Change.PersonId);
+
+                bool saved = await SaveRemovalAsync(targets, keep);
+                var after = await ReadRosterAsync(settings, ct);
+                if (gen == _accessGen)
+                    ShowRoster(after);
+                ReportRemoval(targets, plan, outcomes, keep);
+                return saved && keep.Count == 0;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Tell(this, $"Turning the fobs off stopped part way, so nobody was removed from the list: {Shorten(ex.Message)}\n\n" +
+                           "Press Load fobs to see what the panels hold now.", MessageBoxImage.Warning);
+                return false;
+            }
+        }
+
+        bool ok = await SaveRemovalAsync(targets, keep);
+        if (ok)
+            SetStatus($"Removed {DescribeTargets(targets)}. Nothing needed turning off at a panel." +
+                      (plan.IsPartial ? " Some panels could not be checked — see the warning above." : ""));
+        return ok;
+    }
+
+    private bool CanceledRemoval()
+    {
+        SetStatus("Nobody was removed and no door panel was touched.");
+        return false;
+    }
+
+    private async Task<bool> SaveRemovalAsync(IReadOnlyList<RemovalTarget> targets, IReadOnlyCollection<string> keep)
+    {
+        if (!targets.Any(t => t.PersonId is { } id && !keep.Contains(id)))
+            return true; // only unnamed fobs, or nobody whose revoke took
+        if (!await ChangeSiteAsync(site => PersonRemoval.Apply(site, targets, keep)))
+            return false;
+        InvalidateGroupPlan();
+        RenderRoster();
+        if (targets.All(t => t.PersonId is null || !keep.Contains(t.PersonId)))
+            SetStatus($"Removed {DescribeTargets(targets)}.");
+        return true;
+    }
+
+    private static string DescribeTargets(IReadOnlyList<RemovalTarget> targets) =>
+        targets.Count == 1 ? targets[0].Label : $"{targets.Count} people";
+
+    /// <summary>What the panels did; a failure is a dialog, never only the status bar.</summary>
+    private void ReportRemoval(IReadOnlyList<RemovalTarget> targets, DoorGroupPlan plan,
+        IReadOnlyList<ApplyOutcome> outcomes, IReadOnlyCollection<string> kept)
+    {
+        var failed = outcomes.Where(o => !o.Ok).ToList();
+        if (failed.Count == 0 && !plan.IsPartial)
+        {
+            SetStatus($"Removed {DescribeTargets(targets)}: {Plural(outcomes.Count, "fob", "fobs")} turned off, every one read back.");
+            return;
+        }
+
+        var text = "Not everything was turned off.\n\n";
+        if (failed.Count > 0)
+            text += $"{failed.Count} of {Plural(outcomes.Count, "fob", "fobs")} did not take:\n" +
+                    string.Join("\n", failed.Take(10).Select(o =>
+                        $"  {o.Change.PersonName} — {o.Change.Fob} on {o.Change.PanelName}: {Shorten(o.Message)}")) + "\n\n";
+        if (kept.Count > 0)
+            text += $"Kept on the list so their fobs keep their names: " +
+                    string.Join(", ", targets.Where(t => t.PersonId is { } id && kept.Contains(id)).Select(t => t.Label)) +
+                    ". Delete them again once the panel answers.\n\n";
+        if (plan.IsPartial)
+            text += $"Not checked or changed: {string.Join(", ", plan.UnreadablePanels.Concat(plan.PanelsNotRead))}.\n\n";
+        SetStatus("Removal finished, but not everything was turned off — see the message.");
+        Tell(this, text.TrimEnd(), MessageBoxImage.Warning);
     }
 
     private void Tell(Window owner, string text, MessageBoxImage image = MessageBoxImage.Information)

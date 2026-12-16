@@ -48,6 +48,14 @@ public partial class MainWindow
     /// </summary>
     private AccessRoster? _accessRoster;
 
+    /// <summary>True while Load fobs (or the page's own first read) is running: lines with nothing
+    /// known about their doors yet say "Loading doors…" rather than standing blank.</summary>
+    private bool _rosterLoading;
+    private int _rosterLoadingGen;
+
+    /// <summary>The page reads the panels by itself the first time it is opened in a session.</summary>
+    private bool _accessAutoLoaded;
+
     /// <summary>
     /// One panel to read: its connection, and — when it came from the saved-device list —
     /// the record behind it, whose pinned serial the read is verified against and whose
@@ -111,11 +119,30 @@ public partial class MainWindow
     private async void OnLoadRoster(object sender, RoutedEventArgs e) =>
         await RunAccessWorkAsync(LoadRosterAsync);
 
+    /// <summary>
+    /// The first time the page is opened in a session, read the panels without waiting for
+    /// Load fobs: the list before a read is the site data alone, which still carries leavers
+    /// an import brought along, and says nothing about anybody's doors. Every write on the page
+    /// reads the panels again afterwards, so Load fobs is left for a change made elsewhere.
+    /// </summary>
+    private void AutoLoadRosterOnFirstOpen()
+    {
+        if (_accessAutoLoaded || _accessRoster is not null || _accessTask is not null || _cleanupStarted)
+            return;
+        if (!_devices.Any(d => d.IsPanel))
+            return; // nothing to read; the empty-page hint says what to do
+        _accessAutoLoaded = true;
+        _ = RunAccessWorkAsync(LoadRosterAsync);
+    }
+
     private async Task LoadRosterAsync(CancellationToken ct)
     {
         int gen = ++_accessGen;
         if (!TryGetPanelSettings(out var settings))
             return;
+        _rosterLoading = true;
+        _rosterLoadingGen = gen;
+        RenderRoster();
         if (!_siteLoaded)
             await RefreshSiteAsync();
 
@@ -138,6 +165,15 @@ public partial class MainWindow
             if (gen != _accessGen)
                 return;
             SetStatus($"Panel read failed: {Shorten(ex.Message)}");
+        }
+        finally
+        {
+            // Even when superseded by other work — unless a newer Load fobs has taken the flag over.
+            if (_rosterLoadingGen == gen && !_cleanupStarted)
+            {
+                _rosterLoading = false;
+                RenderRoster();
+            }
         }
     }
 
@@ -299,15 +335,17 @@ public partial class MainWindow
     /// </summary>
     private void RenderRoster()
     {
-        string? selected = SelectedRowKey();
+        var selected = AccessGrid.SelectedItems.OfType<PersonRow>().Select(RowKey).ToHashSet(StringComparer.Ordinal);
         string needle = AccessFilterBox.Text.Trim();
         bool showAll = AccessShowAllBox.IsChecked == true;
         var all = PersonAccess.Rows(_site, _accessRoster, DateTime.Now, showAll);
         var rows = all.Where(r => r.Matches(needle)).ToList();
+        if (_accessRoster is null && _rosterLoading)
+            rows = rows.Select(r => r with { Doors = "Loading doors…", Works = "Loading…" }).ToList();
         AccessGrid.ItemsSource = rows;
-        if (selected is not null && rows.FirstOrDefault(r => RowKey(r) == selected) is { } again)
-            AccessGrid.SelectedItem = again;
-        AccessOpenButton.IsEnabled = AccessGrid.SelectedItem is PersonRow;
+        foreach (var again in rows.Where(r => selected.Contains(RowKey(r))))
+            AccessGrid.SelectedItems.Add(again);
+        UpdateAccessButtons();
 
         if (rows.Count > 0)
         {
@@ -316,6 +354,10 @@ public partial class MainWindow
         }
         AccessEmptyHint.Text = all.Count > 0
             ? $"Nothing matches “{needle}”."
+            : _rosterLoading && _accessRoster is null
+                ? "Reading the door panels …"
+            : _accessRoster is { } read && read.Panels.All(p => !p.Ok)
+                ? "No door panel answered — see the warning above."
             : _accessRoster is not null
                 ? "The door panels that answered hold no fobs."
                 : _devices.Any(d => d.IsPanel)
@@ -327,7 +369,9 @@ public partial class MainWindow
     /// <summary>What keeps a line selected across a redraw: the person, or the unnamed fob.</summary>
     private static string RowKey(PersonRow row) => row.PersonId ?? "fob:" + row.FobsText;
 
-    private string? SelectedRowKey() => AccessGrid.SelectedItem is PersonRow row ? RowKey(row) : null;
+    /// <summary>Open… works on exactly one line; there is no bulk edit.</summary>
+    private void UpdateAccessButtons() =>
+        AccessOpenButton.IsEnabled = AccessGrid.SelectedItems.Count == 1 && AccessGrid.SelectedItem is PersonRow;
 
     private void OnAccessFilterChanged(object sender, TextChangedEventArgs e) => RenderRoster();
 
@@ -362,13 +406,14 @@ public partial class MainWindow
 
     // ----- turning off one fob or code -----
 
-    private void OnAccessRowSelected(object sender, SelectionChangedEventArgs e) =>
-        AccessOpenButton.IsEnabled = AccessGrid.SelectedItem is PersonRow;
+    private void OnAccessRowSelected(object sender, SelectionChangedEventArgs e) => UpdateAccessButtons();
 
     private async void OnRevokeCard(object sender, RoutedEventArgs e)
     {
         // The selected line's number when it has exactly one; otherwise the operator says.
-        string initial = AccessGrid.SelectedItem is PersonRow { Fobs.Count: 1 } row ? row.Fobs[0] : "";
+        string initial = AccessGrid.SelectedItems.Count == 1 && AccessGrid.SelectedItem is PersonRow { Fobs.Count: 1 } row
+            ? row.Fobs[0]
+            : "";
         string? card = Dialogs.AskText(this, "Turn off a fob or code",
             "The fob number or door code to turn off on every door panel where it works now.\n\n" +
             "The panels are read first and you are asked again, with every door it closes.",

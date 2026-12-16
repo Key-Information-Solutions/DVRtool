@@ -93,6 +93,16 @@
                     </TextBlock>
                 </Button.ToolTip>
             </Button>
+            <Button x:Name="DeleteButton" DockPanel.Dock="Left" Content="Delete person…"
+                    Click="OnDelete" Padding="10,3" Margin="6,0,0,0">
+                <Button.ToolTip>
+                    <TextBlock>
+                        Removes this person from all doors and panels: every fob and code they carry<LineBreak/>
+                        is turned off on every panel, and their name, fobs and groups are deleted.<LineBreak/>
+                        The panels are read first and you are asked, with every number that stops working.
+                    </TextBlock>
+                </Button.ToolTip>
+            </Button>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="SaveButton" Content="Save…" Click="OnSave" IsDefault="True"
                         Width="96" Margin="0,0,6,0">

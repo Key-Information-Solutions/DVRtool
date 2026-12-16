@@ -89,7 +89,11 @@ write, read back; nobody else's card is ever in it. `PersonEdit` carries the new
 window open so a re-applied save stays one person; a new person named like exactly one existing
 person asks *same person?* and merges. A credential new to every panel takes the person's other
 credentials' end date. *Set name…* is gone (the window replaces it); *Revoke…* is *Turn off a fob or
-code…*. With no panel ticked the page reads **all saved panels**. The window opens on **Home** (`MainWindow.Home.cs`)
+code…*. **Delete** (right-click *Edit…*/*Delete…*, Delete key, Person window *Delete person…*;
+`PersonRemoval` in Core, `RemovePeopleWindow`) revokes every fob of the picked people wherever it
+works, then removes them from the site data — **except anyone whose revoke did not take**; only
+Confirm proceeds. The page **reads the panels by itself on first open** in a session
+(*Loading doors…* in the cells meanwhile); every write re-reads, so *Load fobs* is for outside changes. With no panel ticked the page reads **all saved panels**. The window opens on **Home** (`MainWindow.Home.cs`)
 — tiles that only select a tab or open a dialog reachable elsewhere; tab code refers to tabs by
 `x:Name`, never by index. Every page opens with a one-line `PageIntro` saying what it is for and
 what to press first (the Live one is `LiveIntroText`, hidden with the toolbar in fullscreen); keep

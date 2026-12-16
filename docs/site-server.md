@@ -203,8 +203,12 @@ and the page shows **one line per person**, not one line per fob per panel:
 | Works | `yes`, `partly` (one credential works, another that a panel holds does not), `no — turned off`, `ended`, `not on a panel` |
 | Until | the earliest end date among the credentials that work |
 
-A fob nobody has named is a line of its own after the people. Before *Load fobs* the list still
-shows the people the site data knows, with nothing said about doors. People with no group and no
+A fob nobody has named is a line of its own after the people. **The panels are read by themselves
+the first time the page is opened in a session** (2026-12-16, `AutoLoadRosterOnFirstOpen`, only when a
+panel is saved); while that read runs, the lines the site data already knows say *Loading doors…* in
+the Doors and Works columns. Every read or write the page makes (save, delete, turn off, Door groups
+Compare/Apply, the iVMS import) re-reads the panels and redraws, so *Load fobs* is only for a change
+made somewhere else. Before any read the list is the site data alone, which still carries leavers. People with no group and no
 credential on any panel read (leavers an iVMS import brought along) are hidden unless *Show people
 with no access* is ticked.
 
@@ -231,12 +235,28 @@ panel where it works, in the Save question) or only take it off the name. **Take
 turns every credential of the person off everywhere and takes them out of all groups; the numbers
 stay on their name so a found fob can still be put to a name.
 
+**Deleting people** (2026-12-16, `PersonRemoval` in Core, `MainWindow.People.cs`,
+`RemovePeopleWindow`): right-click a line → *Edit…* / *Delete…*, or the Delete key, or *Delete
+person…* in the Person window. With several lines picked (Ctrl/Shift-click) the menu offers only
+*Delete N…* — there is no bulk edit. Every saved panel is read afresh, then the question names the
+person (or lists *Name - code1, code2* per line, scrollable) and every number that stops working;
+only **Confirm** goes ahead — Cancel, Enter, Esc and the X all cancel. Each fob is revoked wherever it
+is still switched on (same write path as Apply: identity re-check, `MovedSince`, read back), and only
+then are the people taken out of the site data — **except anybody whose revoke did not take**, who
+stays listed so a fob that still opens a door keeps its name. A panel that could not be read gets no
+write and is named in red in the question. An unnamed fob line can be deleted too (= turned off
+everywhere). With no panels saved on the computer the names alone are removed, and the question says
+in red that nothing is turned off. Unlike *Take away all access…*, the name and fobs are gone afterwards.
+
 **Turn off a fob or code…** revokes one number by itself, gated as *Revoke…* always was. The iVMS
 import and one-off panel addresses are in two expanders at the bottom; an import lands in the site
 data, so on a shared site one import serves every computer.
 
-Not exercised against a real panel yet: a Person-window save that writes (verified on a scratch
-profile with no panels: list, open, add a code, same-person merge, save without panels).
+Not exercised against a real panel yet: a Person-window save that writes, or a delete that revokes
+(verified on a scratch profile with no panels: list, open, add a code, same-person merge, save without
+panels; right-click Edit/Delete, multi-select Delete N, the single and multi questions, X/Esc cancel,
+Confirm removing from the site file; and with an unroutable fake panel: auto-load on first open,
+*Loading doors…*, the PARTIAL warning).
 
 The identity map file (`identity-map.json`) is still written as a mirror of the names, for scripts
 that read it; the site data is the source.

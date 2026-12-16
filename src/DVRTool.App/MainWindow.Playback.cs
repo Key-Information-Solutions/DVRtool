@@ -154,8 +154,12 @@ public partial class MainWindow
         // may have changed them since this one last looked.
         if (ReferenceEquals(MainTabs.SelectedItem, DoorGroupsTab))
             _ = EnsureSitePanelsAsync();
-        else if (ReferenceEquals(MainTabs.SelectedItem, AccessTab) && _siteStore is DVRTool.Core.Site.RemoteSiteStore)
-            _ = RefreshSiteAsync();
+        else if (ReferenceEquals(MainTabs.SelectedItem, AccessTab))
+        {
+            if (_siteStore is DVRTool.Core.Site.RemoteSiteStore)
+                _ = RefreshSiteAsync();
+            AutoLoadRosterOnFirstOpen();
+        }
     }
 
     private bool IsPlaybackTabVisible => ReferenceEquals(MainTabs.SelectedItem, PlaybackTab);

@@ -59,6 +59,7 @@ public partial class PersonWindow : Window
     private readonly bool _canWrite;
     private readonly Func<string, string> _fobStatus;
     private readonly Func<Window, PersonEdit, Task<bool>> _save;
+    private readonly Func<Window, string, Task<bool>> _remove;
     private readonly ObservableCollection<FobItem> _fobs = [];
     private readonly List<GroupItem> _groups = [];
     private bool _ready; // the constructor's own box fills raise TextChanged before the lists exist
@@ -69,10 +70,11 @@ public partial class PersonWindow : Window
     /// <param name="startFob">For a new person: the fob they were opened from (a line with no name).</param>
     /// <param name="fobStatus">What the last panel read says about a fob, in words.</param>
     /// <param name="save">Saves an edit; true when it was saved and the window can close.</param>
+    /// <param name="remove">Removes the person from every door and panel (asks first); true when they were removed.</param>
     /// <param name="canWrite">False shows the person read-only, with <paramref name="readOnlyReason"/>.</param>
     public PersonWindow(SiteData site, SitePerson? person, string? startFob,
         Func<string, string> fobStatus, Func<Window, PersonEdit, Task<bool>> save,
-        bool canWrite, string? readOnlyReason)
+        Func<Window, string, Task<bool>> remove, bool canWrite, string? readOnlyReason)
     {
         InitializeComponent();
         _site = site;
@@ -82,6 +84,7 @@ public partial class PersonWindow : Window
         _canWrite = canWrite;
         _fobStatus = fobStatus;
         _save = save;
+        _remove = remove;
 
         Title = person is null ? "Add person" : person.Name;
         NameBox.Text = person?.Name ?? "";
@@ -98,13 +101,14 @@ public partial class PersonWindow : Window
         if (!canWrite)
         {
             foreach (var control in new Control[]
-                     { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton })
+                     { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton })
                 control.IsEnabled = false;
             GroupList.IsEnabled = false;
             CancelButton.Content = "Close";
             ComplaintText.Text = readOnlyReason ?? "This computer can look at the site's names but not change them.";
         }
         TakeAwayButton.Visibility = _isNew ? Visibility.Collapsed : Visibility.Visible;
+        DeleteButton.Visibility = _isNew ? Visibility.Collapsed : Visibility.Visible;
 
         Loaded += (_, _) =>
         {
@@ -236,6 +240,40 @@ public partial class PersonWindow : Window
             fobs.Concat(_turnOff).Distinct(StringComparer.Ordinal).ToList()));
     }
 
+    /// <summary>
+    /// Removes this person as they are saved — not as edited here: the question names the fobs
+    /// the site data holds for them, which are the ones the panels may still honour.
+    /// </summary>
+    private async void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _isNew)
+            return;
+        _busy = true;
+        SetEnabled(false);
+        ComplaintText.Text = "";
+        BusyText.Text = "Removing — the door panels are read before anything changes …";
+        bool done = false;
+        try
+        {
+            done = await _remove(this, _personId);
+        }
+        finally
+        {
+            _busy = false;
+            BusyText.Text = "";
+            if (!done)
+            {
+                SetEnabled(true);
+                Refresh();
+            }
+        }
+        if (done)
+        {
+            DialogResult = true;
+            Close();
+        }
+    }
+
     private async Task SaveAsync(PersonEdit edit)
     {
         if (_busy)
@@ -274,7 +312,7 @@ public partial class PersonWindow : Window
     private void SetEnabled(bool on)
     {
         foreach (var control in new Control[]
-                 { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton, CancelButton })
+                 { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton, CancelButton })
             control.IsEnabled = on;
         GroupList.IsEnabled = on;
     }
