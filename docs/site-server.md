@@ -219,6 +219,19 @@ fobs and door codes (Add / Remove…), and a checkbox per door group with the do
 under the groups says what Save will do: in a group, their credentials open exactly the ticked
 groups' doors; in no group, DVRTool leaves their doors alone (a credential added then opens nothing).
 
+**Changing a number** (2026-12-16) — the usual reason to open somebody is a new door code. Select the
+number and press **Change…** (or double-click it), type the new digits in the box above the list and
+press Enter (Esc or *Don't change* leaves it). There is no *turn it off at the doors?* question: the
+old number goes into the turn-off list and the new one into `PersonEdit.Replaces` (new → old; a
+number changed twice still replaces the original, and changing it back undoes the swap). On Save
+`DoorGroupPlan.ForPerson(…, replaces)` gives the new number the old one's **dates**, and its doors
+from the groups for a person in a group — so a group ticked or unticked in the same save is honoured
+— or, for somebody in no group, exactly the doors the old card opens on each panel. Grants come
+before the old number's revokes, so a write that stops part way leaves a working code. An old number
+that has ended is not renewed by changing its digits (a note says so). The save question shows one
+line per panel, `1234 → 5678 on Office: the new number opens "Front door"; 1234 is turned off`, and
+counts only doors really gained or lost — a plain swap reports none.
+
 **Save** is the door-group Apply narrowed to that one person (`DoorGroupPlan.ForPerson`):
 
 1. The edit is checked against the site data first (digits only, at most 20; a number already on

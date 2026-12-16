@@ -28,6 +28,9 @@
             <Button x:Name="AddFobButton" DockPanel.Dock="Right" Content="Add" Click="OnAddFob"
                     Padding="12,2" Margin="6,0,0,0"
                     ToolTip="Adds the number to this person. Nothing is written to a door panel until you press Save."/>
+            <Button x:Name="StopChangeButton" DockPanel.Dock="Right" Content="Don't change" Click="OnStopChange"
+                    Padding="8,2" Margin="6,0,0,0" Visibility="Collapsed"
+                    ToolTip="Leaves the number as it was (Esc)."/>
             <TextBox x:Name="NewFobBox" VerticalContentAlignment="Center" TextChanged="OnNewFobChanged"
                      KeyDown="OnNewFobKeyDown">
                 <TextBox.ToolTip>
@@ -40,10 +43,23 @@
             </TextBox>
         </DockPanel>
         <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,3">
-            <Button x:Name="RemoveFobButton" DockPanel.Dock="Right" Content="Remove…" Click="OnRemoveFob"
-                    Padding="10,2" Margin="6,0,0,0" VerticalAlignment="Top" IsEnabled="False"
-                    ToolTip="Takes the selected fob or code off this person, and asks whether to turn it off at the doors too."/>
-            <ListBox x:Name="FobList" SelectionChanged="OnFobSelected">
+            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Top">
+                <Button x:Name="ChangeFobButton" Content="Change…" Click="OnChangeFob"
+                        Padding="10,2" IsEnabled="False">
+                    <Button.ToolTip>
+                        <TextBlock>
+                            Gives the selected fob or code a new number (double-click does the same).<LineBreak/>
+                            On Save the new number opens the same doors, with the same dates, and the<LineBreak/>
+                            old one is turned off. If you also tick or untick a group, the groups decide.
+                        </TextBlock>
+                    </Button.ToolTip>
+                </Button>
+                <Button x:Name="RemoveFobButton" Content="Remove…" Click="OnRemoveFob"
+                        Padding="10,2" Margin="0,4,0,0" IsEnabled="False"
+                        ToolTip="Takes the selected fob or code off this person, and asks whether to turn it off at the doors too."/>
+            </StackPanel>
+            <ListBox x:Name="FobList" SelectionChanged="OnFobSelected" MouseDoubleClick="OnFobDoubleClick"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,1">

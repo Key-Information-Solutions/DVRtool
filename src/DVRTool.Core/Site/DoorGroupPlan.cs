@@ -132,27 +132,49 @@ public sealed record DoorGroupPlan
     /// all access"), a revoke on every panel where it still works.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Nobody else's card is ever part of it, so saving one person can never quietly fix (or
     /// break) another's doors; that remains the Door groups page's Apply.
+    /// </para>
+    /// <para>
+    /// <paramref name="replaces"/> (new number → old number, the window's Change…) makes a
+    /// changed door code a swap rather than an add and a remove. The new number takes the old
+    /// one's dates. For somebody in a group the groups still decide its doors — so a group
+    /// ticked or unticked in the same save is honoured; for somebody in no group, whom the
+    /// groups do not manage, it is issued on exactly the doors the old number opens, panel by
+    /// panel. Those grants come before the old number's revokes, so a write that fails part
+    /// way leaves the person with a working code rather than none.
+    /// </para>
     /// </remarks>
     public static DoorGroupPlan ForPerson(SiteData site, string personId, IEnumerable<string> fobsToTurnOff,
-        AccessRoster roster, DateTime now)
+        AccessRoster roster, DateTime now, IReadOnlyDictionary<string, string>? replaces = null)
     {
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(roster);
         var person = site.Person(personId)
                      ?? throw new SiteDataException("That person is not in the site data.");
-        var plan = For(site, roster, now, personId);
+        var swaps = NormalizeReplaces(replaces);
+        var plan = For(site, roster, now, personId, swaps);
 
         var off = fobsToTurnOff
             .Select(f => f?.Trim() ?? "")
             .Where(f => f.Length > 0)
             .DistinctBy(AccessRoster.NormalizeCardNo)
             .ToList();
-        if (off.Count == 0)
-            return plan;
 
         var changes = plan.Changes.ToList();
+        var notes = plan.Notes.ToList();
+        if (person.GroupIds.Count == 0 && swaps.Count > 0)
+        {
+            // A new number that is itself being turned off (take away all access) gets nothing.
+            var offKeys = off.Select(AccessRoster.NormalizeCardNo).ToHashSet(StringComparer.Ordinal);
+            foreach (string key in swaps.Keys.Where(offKeys.Contains).ToList())
+                swaps.Remove(key);
+            CopyReplacedDoors(site, person, swaps, roster, now, changes, notes);
+        }
+        if (off.Count == 0)
+            return plan with { Changes = changes, Notes = notes };
+
         foreach (string fob in off)
         {
             string key = AccessRoster.NormalizeCardNo(fob);
@@ -170,10 +192,72 @@ public sealed record DoorGroupPlan
                     DoorChangeKind.Revoke, card.Doors.Distinct().Order().ToList(), [], Write: null));
             }
         }
-        return plan with { Changes = changes };
+        return plan with { Changes = changes, Notes = notes };
     }
 
-    private static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now, string? onlyPersonId)
+    /// <summary>new key → old key, both normalized; a number "replacing" itself is dropped.</summary>
+    private static Dictionary<string, string> NormalizeReplaces(IReadOnlyDictionary<string, string>? replaces)
+    {
+        var swaps = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (newFob, oldFob) in replaces ?? new Dictionary<string, string>())
+        {
+            string n = AccessRoster.NormalizeCardNo(newFob?.Trim() ?? "");
+            string o = AccessRoster.NormalizeCardNo(oldFob?.Trim() ?? "");
+            if (n.Length > 0 && o.Length > 0 && n != o)
+                swaps[n] = o;
+        }
+        return swaps;
+    }
+
+    /// <summary>
+    /// For somebody in no group: each new number gets exactly what the number it replaces
+    /// opens, panel by panel, with its dates — nothing more, nothing less.
+    /// </summary>
+    private static void CopyReplacedDoors(SiteData site, SitePerson person, Dictionary<string, string> swaps,
+        AccessRoster roster, DateTime now, List<DoorChange> changes, List<string> notes)
+    {
+        foreach (string fob in person.Fobs)
+        {
+            string key = AccessRoster.NormalizeCardNo(fob);
+            if (!swaps.TryGetValue(key, out string? oldKey))
+                continue;
+            foreach (var result in roster.Panels.Where(r => r.Ok))
+            {
+                var old = result.Cards.FirstOrDefault(c => AccessRoster.NormalizeCardNo(c.CardNo) == oldKey);
+                if (old is not { Valid: true })
+                    continue;
+                var panel = site.FindPanel(result.Serial, result.PanelHost);
+                string panelId = panel?.Id ?? result.PanelHost;
+                string panelName = panel?.DisplayName ?? result.PanelHost;
+                if (old.ValidUntil is { } until && until <= now)
+                {
+                    notes.Add($"{person.Name}'s old number {old.CardNo} on {panelName} ended on {until:yyyy-MM-dd}, " +
+                              $"so {fob} was not issued there — change its end date on the panel if it should work.");
+                    continue;
+                }
+
+                var wanted = old.Doors.Distinct().Order().ToList();
+                var card = result.Cards.FirstOrDefault(c => AccessRoster.NormalizeCardNo(c.CardNo) == key);
+                bool active = card is { Valid: true };
+                IReadOnlyList<int> current = active ? card!.Doors.Distinct().Order().ToList() : [];
+                if (active && current.SequenceEqual(wanted))
+                    continue;
+                var write = (card ?? new AccessCard { CardNo = fob, Type = AccessCardType.Normal, PanelHost = result.PanelHost })
+                    with
+                    {
+                        Valid = true,
+                        Doors = wanted,
+                        ValidFrom = old.ValidFrom,
+                        ValidUntil = old.ValidUntil,
+                    };
+                changes.Add(new DoorChange(person.Id, person.Name, fob, panelId, result.PanelHost, panelName,
+                    active ? DoorChangeKind.ChangeDoors : DoorChangeKind.Grant, current, wanted, write));
+            }
+        }
+    }
+
+    private static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now, string? onlyPersonId,
+        IReadOnlyDictionary<string, string>? swaps = null)
     {
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(roster);
@@ -234,11 +318,21 @@ public sealed record DoorGroupPlan
             foreach (string fob in person.Fobs)
             {
                 string key = AccessRoster.NormalizeCardNo(fob);
+                // A changed number (Change… in the Person window) stands in for the old one: its
+                // window is the old number's, and an old number that has ended is not renewed by
+                // changing its digits.
+                string? oldKey = swaps is not null && swaps.TryGetValue(key, out string? o) ? o : null;
                 // The window a brand-new card on another panel should share.
                 var sibling = read.Values
                     .SelectMany(r => r.Cards)
                     .FirstOrDefault(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == key &&
-                                         c.ValidUntil is { } end && end > now);
+                                         c.ValidUntil is { } end && end > now)
+                    ?? (oldKey is null
+                        ? null
+                        : read.Values
+                            .SelectMany(r => r.Cards)
+                            .FirstOrDefault(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == oldKey &&
+                                                 c.ValidUntil is { } end && end > now));
                 // The same fob, live nowhere, with a window that has already ended somewhere:
                 // somebody set this fob to end. Issuing it afresh on a panel that does not
                 // hold it would renew, as a side effect, access that was deliberately bounded
@@ -247,7 +341,8 @@ public sealed record DoorGroupPlan
                     ? null
                     : read.Values
                         .SelectMany(r => r.Cards)
-                        .Where(c => c.Valid && AccessRoster.NormalizeCardNo(c.CardNo) == key &&
+                        .Where(c => c.Valid && (AccessRoster.NormalizeCardNo(c.CardNo) == key ||
+                                                AccessRoster.NormalizeCardNo(c.CardNo) == oldKey) &&
                                     c.ValidUntil is { } end && end <= now)
                         .OrderByDescending(c => c.ValidUntil)
                         .FirstOrDefault();

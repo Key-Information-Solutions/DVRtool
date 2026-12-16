@@ -93,7 +93,12 @@ reason and Yes/No (`RemovePeopleWindow` `lead`) — both decided in `PersonWindo
 away all access…* (which calls `SaveAsync` directly) is unaffected. `PersonEdit` carries the new person's id from
 window open so a re-applied save stays one person; a new person named like exactly one existing
 person asks *same person?* and merges. A credential new to every panel takes the person's other
-credentials' end date. *Set name…* is gone (the window replaces it); *Revoke…* is *Turn off a fob or
+credentials' end date. **Change…** (or double-click a number) swaps a number in place with no
+"turn it off?" question: `PersonEdit.Replaces` (new → old) puts the old one in the turn-off list and
+`ForPerson(…, replaces)` gives the new one the old one's dates — doors from the groups for a grouped
+person (a group change in the same save is honoured), the old card's exact doors per panel for somebody
+in no group, grants before revokes; an ended old number is not renewed. The save question shows one
+`old → new` line per panel and counts only doors really gained or lost. *Set name…* is gone (the window replaces it); *Revoke…* is *Turn off a fob or
 code…*. **Delete** (right-click *Edit…*/*Delete…*, Delete key, Person window *Delete person…*;
 `PersonRemoval` in Core, `RemovePeopleWindow`) revokes every fob of the picked people wherever it
 works, then removes them from the site data — **except anyone whose revoke did not take**; only

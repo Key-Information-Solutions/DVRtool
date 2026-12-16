@@ -211,4 +211,92 @@ public class PersonAccessTests
         Assert.Throws<SiteDataException>(() =>
             new PersonEdit(ada.Id, false, "Ada", ["1234"], [], []).ApplyTo(site.WithoutPerson(ada.Id)));
     }
+
+    [Fact]
+    public void A_changed_code_for_somebody_in_no_group_opens_exactly_what_the_old_one_did()
+    {
+        var old = Card("1234", 1, 2) with { ValidFrom = new DateTime(2025, 3, 1), ValidUntil = new DateTime(2027, 6, 30) };
+        var roster = ThreePanels((PanelA, old), (PanelC, Card("1234", 3)),
+            (PanelB, Card("1234", 1) with { Valid = false }));
+        var site = SiteFor(roster).WithFobName("1234", "Ada Example");
+        var ada = site.PersonForFob("1234")!;
+
+        var edit = new PersonEdit(ada.Id, false, "Ada Example", ["5678"], [], ["1234"],
+            new Dictionary<string, string> { ["5678"] = "1234" });
+        var plan = DoorGroupPlan.ForPerson(edit.ApplyTo(site), ada.Id, edit.FobsToTurnOff, roster, Now, edit.Replaces);
+
+        // The new code on first, then the old one off: a failure part way leaves a working code.
+        Assert.Equal(
+            [("5678", PanelA, DoorChangeKind.Grant), ("5678", PanelC, DoorChangeKind.Grant),
+             ("1234", PanelA, DoorChangeKind.Revoke), ("1234", PanelC, DoorChangeKind.Revoke)],
+            plan.Changes.Select(c => (c.Fob, c.PanelId, c.Kind))
+                .OrderBy(c => c.Kind).ThenBy(c => c.PanelId).ToList());
+        var office = Assert.Single(plan.Changes, c => c.Fob == "5678" && c.PanelId == PanelA);
+        Assert.Equal([1, 2], office.Write!.Doors);
+        Assert.Equal(old.ValidFrom, office.Write.ValidFrom);
+        Assert.Equal(old.ValidUntil, office.Write.ValidUntil);
+        Assert.Equal([3], Assert.Single(plan.Changes, c => c.Fob == "5678" && c.PanelId == PanelC).WantedDoors);
+        // Turned off on the Warehouse already: the new code is not issued there either.
+        Assert.DoesNotContain(plan.Changes, c => c.PanelId == PanelB);
+        Assert.True(plan.Changes.ToList().FindIndex(c => c.Kind == DoorChangeKind.Revoke) >
+                    plan.Changes.ToList().FindLastIndex(c => c.Kind == DoorChangeKind.Grant));
+    }
+
+    [Fact]
+    public void A_changed_code_for_a_grouped_person_follows_the_groups_and_keeps_the_old_dates()
+    {
+        var roster = ThreePanels(
+            (PanelA, Card("1234", 1) with { ValidUntil = new DateTime(2027, 6, 30) }),
+            (PanelB, Card("1234", 1) with { ValidUntil = new DateTime(2027, 6, 30) }),
+            (PanelC, Card("1234", 1) with { ValidUntil = new DateTime(2027, 6, 30) }));
+        var site = SiteFor(roster).WithFobName("1234", "Ada Example");
+        var ada = site.PersonForFob("1234")!;
+        site = site.WithPerson(ada with { GroupIds = ["staff"] });
+        var swap = new Dictionary<string, string> { ["5678"] = "1234" };
+
+        // Groups unchanged: the new code goes where the old one was; the old one goes off.
+        var same = new PersonEdit(ada.Id, false, "Ada Example", ["5678"], ["staff"], ["1234"], swap);
+        var plan = DoorGroupPlan.ForPerson(same.ApplyTo(site), ada.Id, same.FobsToTurnOff, roster, Now, swap);
+        Assert.Equal(3, plan.Grants);
+        Assert.Equal(3, plan.Revokes);
+        Assert.All(plan.Changes.Where(c => c.Kind == DoorChangeKind.Grant),
+            c => Assert.Equal(new DateTime(2027, 6, 30), c.Write!.ValidUntil));
+
+        // IT ticked in the same save: the groups decide, so the Office also gets door 2.
+        var more = same with { GroupIds = ["staff", "it"] };
+        plan = DoorGroupPlan.ForPerson(more.ApplyTo(site), ada.Id, more.FobsToTurnOff, roster, Now, swap);
+        Assert.Equal([1, 2], Assert.Single(plan.Changes, c => c.Fob == "5678" && c.PanelId == PanelA).WantedDoors);
+    }
+
+    [Fact]
+    public void Changing_an_ended_code_does_not_renew_it()
+    {
+        var roster = ThreePanels((PanelA, Card("1234", 1) with { ValidUntil = new DateTime(2026, 1, 1) }));
+        var site = SiteFor(roster).WithFobName("1234", "Ada Example");
+        var ada = site.PersonForFob("1234")!;
+        var swap = new Dictionary<string, string> { ["5678"] = "1234" };
+
+        var loose = new PersonEdit(ada.Id, false, "Ada Example", ["5678"], [], ["1234"], swap);
+        var plan = DoorGroupPlan.ForPerson(loose.ApplyTo(site), ada.Id, loose.FobsToTurnOff, roster, Now, swap);
+        Assert.DoesNotContain(plan.Changes, c => c.Fob == "5678");
+        Assert.Contains(plan.Notes, n => n.Contains("5678"));
+
+        var grouped = loose with { GroupIds = ["staff"] };
+        plan = DoorGroupPlan.ForPerson(grouped.ApplyTo(site), ada.Id, grouped.FobsToTurnOff, roster, Now, swap);
+        Assert.DoesNotContain(plan.Changes, c => c.Fob == "5678" && c.PanelId == PanelA);
+    }
+
+    [Fact]
+    public void Take_away_all_access_after_a_change_issues_nothing()
+    {
+        var roster = ThreePanels((PanelA, Card("1234", 1)));
+        var site = SiteFor(roster).WithFobName("1234", "Ada Example");
+        var ada = site.PersonForFob("1234")!;
+        var swap = new Dictionary<string, string> { ["5678"] = "1234" };
+
+        var edit = new PersonEdit(ada.Id, false, "Ada Example", ["5678"], [], ["5678", "1234"], swap);
+        var plan = DoorGroupPlan.ForPerson(edit.ApplyTo(site), ada.Id, edit.FobsToTurnOff, roster, Now, swap);
+        Assert.Equal(0, plan.Grants);
+        Assert.Equal(1, plan.Revokes);
+    }
 }

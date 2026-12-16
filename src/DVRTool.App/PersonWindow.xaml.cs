@@ -23,6 +23,13 @@ namespace DVRTool.App;
 /// A fob and a keypad code are the same thing to the panels (a card number), so the list does
 /// not ask which one a number is.
 /// </para>
+/// <para>
+/// <b>Change…</b> swaps a number in place — the usual reason to open somebody is a new door
+/// code. The new number goes into <see cref="PersonEdit.Replaces"/> and the old one into the
+/// turn-off list without asking "turn it off at the doors?", because a changed code that kept
+/// the old one working would not be a change; the save then gives the new number the old
+/// one's doors and dates (<see cref="DoorGroupPlan.ForPerson"/>).
+/// </para>
 /// </remarks>
 public partial class PersonWindow : Window
 {
@@ -64,6 +71,10 @@ public partial class PersonWindow : Window
     private readonly List<GroupItem> _groups = [];
     private bool _ready; // the constructor's own box fills raise TextChanged before the lists exist
     private readonly HashSet<string> _turnOff = new(StringComparer.Ordinal);
+    /// <summary>Numbers changed in place: new number → the number the person had when the window opened.</summary>
+    private readonly Dictionary<string, string> _replaces = new(StringComparer.Ordinal);
+    /// <summary>The number being changed, while the box above the list holds its new digits.</summary>
+    private FobItem? _changing;
     private bool _busy;
 
     /// <param name="person">The person to edit; null for a new one.</param>
@@ -101,7 +112,7 @@ public partial class PersonWindow : Window
         if (!canWrite)
         {
             foreach (var control in new Control[]
-                     { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton })
+                     { NameBox, NewFobBox, AddFobButton, ChangeFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton })
                 control.IsEnabled = false;
             GroupList.IsEnabled = false;
             CancelButton.Content = "Close";
@@ -158,7 +169,8 @@ public partial class PersonWindow : Window
             string? complaint = name.Length == 0 ? "A name is needed." : null;
             ComplaintText.Text = complaint ?? "";
             SaveButton.IsEnabled = complaint is null;
-            RemoveFobButton.IsEnabled = FobList.SelectedItem is not null;
+            RemoveFobButton.IsEnabled = FobList.SelectedItem is not null && _changing is null;
+            ChangeFobButton.IsEnabled = FobList.SelectedItem is not null && _changing is null;
             AddFobButton.IsEnabled = NewFobBox.Text.Trim().Length > 0;
         }
     }
@@ -170,34 +182,48 @@ public partial class PersonWindow : Window
 
     private void OnNewFobKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && _changing is not null)
+        {
+            e.Handled = true; // Esc here stops the change; it must not close the window.
+            StopChange();
+            return;
+        }
         if (e.Key != Key.Enter)
             return;
-        e.Handled = true; // Enter here adds the number; it must not press Save.
+        e.Handled = true; // Enter here adds (or changes) the number; it must not press Save.
         OnAddFob(sender, e);
+    }
+
+    /// <summary>Why <paramref name="fob"/> cannot go on the list, or null when it can.</summary>
+    private string? Unusable(string fob, FobItem? except)
+    {
+        if (!PersonAccess.IsCredentialNumber(fob))
+            return $"“{fob}” is not a fob number or door code — digits only, at most " +
+                   $"{PersonAccess.MaxCredentialLength}.";
+        string key = AccessRoster.NormalizeCardNo(fob);
+        if (_fobs.Any(f => f != except && AccessRoster.NormalizeCardNo(f.Fob) == key))
+            return $"{fob} is already on the list.";
+        if (_site.PersonForFob(fob) is { } holder && holder.Id != _personId)
+            return $"{fob} already belongs to {holder.Name}. Open {holder.Name} and remove it there first.";
+        return null;
     }
 
     private void OnAddFob(object sender, RoutedEventArgs e)
     {
+        if (_changing is not null)
+        {
+            ApplyChange();
+            return;
+        }
         string fob = NewFobBox.Text.Trim();
         if (fob.Length == 0)
             return;
-        if (!PersonAccess.IsCredentialNumber(fob))
+        if (Unusable(fob, except: null) is { } complaint)
         {
-            ComplaintText.Text = $"“{fob}” is not a fob number or door code — digits only, at most " +
-                                 $"{PersonAccess.MaxCredentialLength}.";
+            ComplaintText.Text = complaint;
             return;
         }
         string key = AccessRoster.NormalizeCardNo(fob);
-        if (_fobs.Any(f => AccessRoster.NormalizeCardNo(f.Fob) == key))
-        {
-            ComplaintText.Text = $"{fob} is already on the list.";
-            return;
-        }
-        if (_site.PersonForFob(fob) is { } holder && holder.Id != _personId)
-        {
-            ComplaintText.Text = $"{fob} already belongs to {holder.Name}. Open {holder.Name} and remove it there first.";
-            return;
-        }
         // Re-adding a number taken off a moment ago: it is theirs again, not to be turned off.
         _turnOff.RemoveWhere(f => AccessRoster.NormalizeCardNo(f) == key);
         _fobs.Add(new FobItem(fob, _fobStatus(fob)));
@@ -205,28 +231,127 @@ public partial class PersonWindow : Window
         Refresh();
     }
 
+    private void OnFobDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(FobList, e.OriginalSource as DependencyObject) is ListBoxItem
+            && ChangeFobButton.IsEnabled)
+            OnChangeFob(sender, e);
+    }
+
+    /// <summary>Puts the selected number in the box above the list to be retyped.</summary>
+    private void OnChangeFob(object sender, RoutedEventArgs e)
+    {
+        if (FobList.SelectedItem is not FobItem item || _busy || !_canWrite)
+            return;
+        _changing = item;
+        NewFobBox.Text = item.Fob;
+        NewFobBox.SelectAll();
+        NewFobBox.Focus();
+        AddFobButton.Content = "Change";
+        StopChangeButton.Visibility = Visibility.Visible;
+        FobList.IsEnabled = false;
+        ComplaintText.Text = "";
+        BusyText.Text = $"Type the new number for {item.Fob} and press Enter (Esc leaves it as it was).";
+        Refresh();
+    }
+
+    private void OnStopChange(object sender, RoutedEventArgs e) => StopChange();
+
+    private void StopChange()
+    {
+        var item = _changing;
+        _changing = null;
+        NewFobBox.Clear();
+        AddFobButton.Content = "Add";
+        StopChangeButton.Visibility = Visibility.Collapsed;
+        FobList.IsEnabled = true;
+        BusyText.Text = "";
+        if (item is not null && _fobs.Contains(item))
+            FobList.SelectedItem = item;
+        Refresh();
+    }
+
+    /// <summary>
+    /// Swaps the number being changed for the one typed. A number changed twice still replaces
+    /// the one the person had to begin with, and changing it back undoes the swap.
+    /// </summary>
+    private void ApplyChange()
+    {
+        if (_changing is not { } item)
+            return;
+        string fob = NewFobBox.Text.Trim();
+        if (fob.Length == 0 || AccessRoster.NormalizeCardNo(fob) == AccessRoster.NormalizeCardNo(item.Fob))
+        {
+            StopChange();
+            return;
+        }
+        if (Unusable(fob, except: item) is { } complaint)
+        {
+            ComplaintText.Text = complaint;
+            return;
+        }
+
+        string original = _replaces.Remove(item.Fob, out string? first) ? first : item.Fob;
+        string originalKey = AccessRoster.NormalizeCardNo(original);
+        FobItem changed;
+        if (AccessRoster.NormalizeCardNo(fob) == originalKey)
+        {
+            // Back to the number they had: nothing to swap and nothing to turn off.
+            _turnOff.RemoveWhere(f => AccessRoster.NormalizeCardNo(f) == originalKey);
+            changed = new FobItem(original, _fobStatus(original));
+        }
+        else
+        {
+            _replaces[fob] = original;
+            _turnOff.Add(original);
+            changed = new FobItem(fob,
+                $"Replaces {original} — on Save it gets the same doors, and {original} is turned off.");
+        }
+        int at = _fobs.IndexOf(item);
+        _fobs[at] = changed;
+        _changing = changed;
+        StopChange();
+    }
+
     private void OnRemoveFob(object sender, RoutedEventArgs e)
     {
         if (FobList.SelectedItem is not FobItem item)
             return;
         string who = NameBox.Text.Trim() is { Length: > 0 } n ? n : "this person";
+        // A new number typed over an old one: removing it is removing the old one, which is
+        // the number the doors know.
+        string? original = _replaces.GetValueOrDefault(item.Fob);
+        string asked = original ?? item.Fob;
         var answer = MessageBox.Show(this,
-            $"Take {item.Fob} off {who}.\n\n" +
-            "Turn it off at the doors as well?\n\n" +
+            (original is null
+                ? $"Take {item.Fob} off {who}.\n\n"
+                : $"Take {item.Fob} (the new number for {original}) off {who}.\n\n") +
+            $"Turn {asked} off at the doors as well?\n\n" +
             "Yes — it stops opening every door, on every panel (asked again, with the doors, when you press Save).\n" +
-            "No — only the name comes off; whatever the number opens now it keeps opening.",
+            "No — only the name comes off; whatever the number opens now it keeps opening.\n\n" +
+            "To give them a different number instead, press Cancel and use Change….",
             "DVRTool — remove fob or code", MessageBoxButton.YesNoCancel, MessageBoxImage.Question,
             MessageBoxResult.Yes);
         if (answer == MessageBoxResult.Cancel)
             return;
+        _replaces.Remove(item.Fob);
         if (answer == MessageBoxResult.Yes)
-            _turnOff.Add(item.Fob);
+            _turnOff.Add(asked);
+        else
+            _turnOff.Remove(asked);
         _fobs.Remove(item);
         Refresh();
     }
 
     private async void OnSave(object sender, RoutedEventArgs e)
     {
+        if (_changing is not null)
+        {
+            // Save pressed with a new number typed but not yet taken: take it, or stop and say why.
+            ApplyChange();
+            if (_changing is not null)
+                return;
+        }
         // A site with no groups at all still keeps names; the rules below need a group to tick.
         if (!_busy && CheckedGroups.Count == 0 && _site.Groups.Count > 0)
         {
@@ -247,11 +372,14 @@ public partial class PersonWindow : Window
             }
         }
         await SaveAsync(new PersonEdit(_personId, _isNew, NameBox.Text.Trim(),
-            _fobs.Select(f => f.Fob).ToList(), CheckedGroups, _turnOff.ToList()));
+            _fobs.Select(f => f.Fob).ToList(), CheckedGroups, _turnOff.ToList(),
+            _replaces.Count > 0 ? new Dictionary<string, string>(_replaces, StringComparer.Ordinal) : null));
     }
 
     private async void OnTakeAway(object sender, RoutedEventArgs e)
     {
+        if (_changing is not null)
+            StopChange();
         var fobs = _fobs.Select(f => f.Fob).ToList();
         if (fobs.Count == 0 && _turnOff.Count == 0)
         {
@@ -338,7 +466,7 @@ public partial class PersonWindow : Window
     private void SetEnabled(bool on)
     {
         foreach (var control in new Control[]
-                 { NameBox, NewFobBox, AddFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton, CancelButton })
+                 { NameBox, NewFobBox, AddFobButton, ChangeFobButton, RemoveFobButton, SaveButton, TakeAwayButton, DeleteButton, CancelButton })
             control.IsEnabled = on;
         GroupList.IsEnabled = on;
     }

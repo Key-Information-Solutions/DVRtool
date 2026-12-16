@@ -13,13 +13,18 @@ namespace DVRTool.Core.Site;
 /// <param name="FobsToTurnOff">Fobs to revoke on every panel: ones taken off this person with
 /// "turn it off" chosen, or all of them for "take away all access". A fob may be in both this
 /// and <paramref name="Fobs"/> — then it stays on their name, switched off.</param>
+/// <param name="Replaces">Numbers changed in place (the window's Change…): new number → the
+/// number it replaces. The old number belongs in <paramref name="FobsToTurnOff"/>; the new one
+/// takes the old one's dates and, for somebody in no group, its doors on every panel
+/// (<see cref="DoorGroupPlan.ForPerson"/>).</param>
 public sealed record PersonEdit(
     string PersonId,
     bool IsNew,
     string Name,
     IReadOnlyList<string> Fobs,
     IReadOnlyList<string> GroupIds,
-    IReadOnlyList<string> FobsToTurnOff)
+    IReadOnlyList<string> FobsToTurnOff,
+    IReadOnlyDictionary<string, string>? Replaces = null)
 {
     /// <summary>
     /// The site data with this edit in it.

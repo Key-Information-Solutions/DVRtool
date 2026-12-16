@@ -168,7 +168,8 @@ public partial class MainWindow
             await RegisterRosterAsync(roster, settings.Panels);
             ShowRoster(roster);
             // Against the copy the read may just have added panels to.
-            plan = DoorGroupPlan.ForPerson(edit.ApplyTo(_site), edit.PersonId, edit.FobsToTurnOff, roster, DateTime.Now);
+            plan = DoorGroupPlan.ForPerson(edit.ApplyTo(_site), edit.PersonId, edit.FobsToTurnOff, roster, DateTime.Now,
+                edit.Replaces);
         }
         catch (OperationCanceledException)
         {
@@ -275,29 +276,87 @@ public partial class MainWindow
             : null;
     }
 
+    /// <summary>One line of the save question, with what it does to the person's doors.</summary>
+    private sealed record SaveLine(string Text, string Fob, int Revoked, int Added, string? Replaced = null);
+
+    /// <summary>
+    /// The save question's lines. A changed number (Change… in the Person window) is one line
+    /// per panel — the new number on, the old one off — and counts only the doors the person
+    /// really gains or loses by it, which for a plain swap is none.
+    /// </summary>
+    private List<SaveLine> PersonSaveLines(PersonEdit edit, DoorGroupPlan plan)
+    {
+        var swaps = (edit.Replaces ?? new Dictionary<string, string>())
+            .ToDictionary(kv => AccessRoster.NormalizeCardNo(kv.Key), kv => AccessRoster.NormalizeCardNo(kv.Value),
+                StringComparer.Ordinal);
+        var paired = new HashSet<DoorChange>(ReferenceEqualityComparer.Instance);
+        var lines = new List<SaveLine>();
+
+        foreach (var change in plan.Changes.Where(c => c.Kind != DoorChangeKind.Revoke))
+        {
+            if (!swaps.TryGetValue(AccessRoster.NormalizeCardNo(change.Fob), out string? oldKey))
+                continue;
+            var off = plan.Changes.FirstOrDefault(c => c.Kind == DoorChangeKind.Revoke && c.PanelId == change.PanelId &&
+                                                       AccessRoster.NormalizeCardNo(c.Fob) == oldKey &&
+                                                       !paired.Contains(c));
+            if (off is null)
+                continue;
+            paired.Add(change);
+            paired.Add(off);
+
+            // What the person can open on this panel before (the old number, plus whatever the
+            // new number already opened) and after (the new number).
+            var before = off.CurrentDoors.Union(change.CurrentDoors).ToList();
+            var lost = before.Except(change.WantedDoors).Order().ToList();
+            var gained = change.WantedDoors.Except(before).Order().ToList();
+            string text = $"{off.Fob} → {change.Fob} on {change.PanelName}: the new number opens " +
+                          $"{QuotedDoors(change.PanelId, change.WantedDoors)}; {off.Fob} is turned off";
+            if (lost.Count > 0)
+                text += $"\n        REVOKE {QuotedDoors(change.PanelId, lost)}";
+            if (gained.Count > 0)
+                text += $"\n        Access to {QuotedDoors(change.PanelId, gained)}";
+            lines.Add(new SaveLine(text, change.Fob, lost.Count, gained.Count, off.Fob));
+        }
+
+        lines.AddRange(plan.Changes
+            .Where(c => !paired.Contains(c))
+            .Select(c => new SaveLine(DescribePersonChange(c), c.Fob, c.Removed.Count, c.Added.Count)));
+        return lines
+            .OrderByDescending(l => l.Revoked > 0)
+            .ThenBy(l => l.Fob, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private string QuotedDoors(string panelId, IEnumerable<int> doors) =>
+        string.Join(", ", doors.Order().Select(d => $"\"{_site.DoorLabel(panelId, d)}\""));
+
     /// <summary>The question before a save that changes doors: every door it opens or closes.</summary>
     private string DescribePersonSave(PersonEdit edit, DoorGroupPlan plan)
     {
         const int shown = 18;
-        var lines = plan.Changes
-            .OrderByDescending(c => c.Removed.Count > 0)
-            .ThenBy(c => c.Fob, StringComparer.Ordinal)
-            .Take(shown)
-            .Select(DescribePersonChange);
+        var all = PersonSaveLines(edit, plan);
+        var lines = all.Take(shown).Select(l => l.Text);
 
         // Only what changes is said: no line for what stays as it is.
-        int doors = plan.Changes.Sum(c => c.Added.Count + c.Removed.Count);
+        int doors = all.Sum(l => l.Added + l.Revoked);
+        var swapped = all.Where(l => l.Replaced is not null)
+            .Select(l => $"{l.Replaced} → {l.Fob}")
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         string text =
             $"Save {edit.Name} — " +
             (doors > 0
                 ? $"{Plural(doors, "door", "doors")} to be modified"
-                : $"{Plural(plan.Changes.Count, "change", "changes")} at the door panels") + "\n\n" +
+                : swapped.Count > 0
+                    ? $"new number{(swapped.Count > 1 ? "s" : "")} {string.Join(", ", swapped)}, same doors"
+                    : $"{Plural(plan.Changes.Count, "change", "changes")} at the door panels") + "\n\n" +
             string.Join("\n", lines) +
-            (plan.Changes.Count > shown ? $"\n…and {plan.Changes.Count - shown} more." : "");
-        if (plan.Lockouts > 0)
+            (all.Count > shown ? $"\n…and {all.Count - shown} more." : "");
+        int lockouts = all.Count(l => l.Revoked > 0);
+        if (lockouts > 0)
         {
-            text += $"\n\n{Plural(plan.Lockouts, "change REVOKES", "changes REVOKE")} a door they can open now.";
-            int adding = plan.Changes.Count(c => c.Added.Count > 0);
+            text += $"\n\n{Plural(lockouts, "change REVOKES", "changes REVOKE")} a door they can open now.";
+            int adding = all.Count(l => l.Added > 0);
             if (adding > 0)
                 text += $"\n{Plural(adding, "change adds", "changes add")} a door they are allowed to open.";
         }
