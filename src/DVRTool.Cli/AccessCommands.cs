@@ -35,6 +35,9 @@ internal static class AccessCommands
           offboard   Revoke a departed person's fob on every panel       (--dry-run default)
           grant      Create or update a fob's door rights          (needs --force)
           revoke     Invalidate a fob — the device's own delete     (needs --force)
+          import-groups  Copy the policy's iVMS groups into DVRTool door groups (site data
+                     only, never a panel write; --force saves, default is a preview).
+                     --rename Old=New renames a group on the way in (repeatable).
 
         reconcile / onboard / offboard are policy-driven (handoff §4-§5). The policy is the
         iVMS-extracted access-control-policy.json: each group -> which panels/doors + schedule.
@@ -133,6 +136,7 @@ internal static class AccessCommands
             "offboard" => await OffboardAsync(opts, ct),
             "grant" => await GrantAsync(opts, ct),
             "revoke" => await RevokeAsync(opts, ct),
+            "import-groups" => await ImportGroupsAsync(opts, ct),
             _ => UnknownSubcommand(subcommand),
         };
     }
@@ -748,6 +752,77 @@ internal static class AccessCommands
         if (opts.ContainsKey("dry-run") && opts.ContainsKey("force"))
             Console.Error.WriteLine("note: both --dry-run and --force given; --dry-run wins (no writes).");
         return opts.ContainsKey("force") && !opts.ContainsKey("dry-run");
+    }
+
+    /// <summary>
+    /// <c>access import-groups</c>: the iVMS groups in the policy file become door groups in the
+    /// site data (this computer's, or the site server's when paired). Reads every panel so that
+    /// only people with a live fob are put in a group, then shows what Apply to panels would do
+    /// with the result. Never writes a panel.
+    /// </summary>
+    private static async Task<int> ImportGroupsAsync(Dictionary<string, string> opts, CancellationToken ct)
+    {
+        var policy = AccessPolicy.Load(ResolvePolicyPath(opts));
+        var renames = DVRTool.Core.Site.IvmsGroupImport.ParseRenames(
+            (Value(opts, "rename") ?? "").Split('\u001f', StringSplitOptions.RemoveEmptyEntries));
+        var settings = AccessSettings.From(opts);
+        var roster = await BuildRosterAsync(settings, ct);
+
+        var store = DVRTool.Core.Site.SiteStores.Open();
+        var site = await store.LoadAsync(ct);
+        var now = DateTime.Now;
+        var result = DVRTool.Core.Site.IvmsGroupImport.Apply(site, policy, roster, renames, now);
+
+        Console.WriteLine($"Site data: {store.Description} — {site.People.Count} people, {site.Groups.Count} groups before.");
+        Console.WriteLine();
+        foreach (var g in result.Groups)
+            Console.WriteLine($"  {(g.Existed ? "update" : "new   ")}  {g.Name}" +
+                              (g.RenamedFrom is { } from ? $"  (iVMS “{from}”)" : "") +
+                              $": {g.Doors} door(s), {g.Members} member(s)");
+        if (result.DoorsNamed > 0)
+            Console.WriteLine($"  {result.DoorsNamed} door name(s) filled in from iVMS.");
+
+        if (result.Skipped.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"Left out of their group ({result.Skipped.Count}) — add by hand if any is wrong:");
+            foreach (var s in result.Skipped.OrderBy(s => s.Group).ThenBy(s => s.Member))
+                Console.WriteLine($"  {s.Group}: {s.Member} — {s.Reason}");
+        }
+
+        var plan = result.Plan;
+        Console.WriteLine();
+        Console.WriteLine($"If these groups were applied to the panels now: {plan.InStep} fob/panel pair(s) already match, " +
+                          $"{plan.Grants} grant(s), {plan.DoorChanges} door change(s), {plan.Revokes} revoke(s).");
+        foreach (var c in plan.Changes.OrderBy(c => c.PersonName).ThenBy(c => c.PanelName))
+            Console.WriteLine($"  {c.Kind,-11} {c.PersonName} fob {c.Fob} on {c.PanelName}: " +
+                              $"doors [{string.Join(",", c.CurrentDoors)}] -> [{string.Join(",", c.WantedDoors)}]");
+        foreach (string note in plan.Notes)
+            Console.WriteLine($"  note: {note}");
+        if (plan.IsPartial)
+            Console.WriteLine("  PARTIAL: " + string.Join("; ", plan.UnreadablePanels.Concat(plan.PanelsNotRead)));
+
+        if (!ShouldWrite(opts))
+        {
+            Console.WriteLine();
+            Console.WriteLine("Preview only. Run again with --force to save the groups to the site data. " +
+                              "Nothing is written to a panel either way: review on the Door groups page " +
+                              "and use Apply to panels there.");
+            return 0;
+        }
+        if (!store.CanWrite)
+        {
+            Console.Error.WriteLine("This computer may not change the site data (a look-only pairing).");
+            return 1;
+        }
+
+        // Re-applied to the freshest copy, so a save that raced another workstation keeps both.
+        var saved = await store.UpdateAsync(
+            fresh => DVRTool.Core.Site.IvmsGroupImport.Apply(fresh, policy, roster, renames, now).Site, ct);
+        Console.WriteLine();
+        Console.WriteLine($"Saved to {store.Description}: {saved.Groups.Count} groups, " +
+                          $"{saved.People.Count(p => p.GroupIds.Count > 0)} people in at least one group.");
+        return 0;
     }
 
     private static string ResolvePolicyPath(Dictionary<string, string> opts) =>

@@ -167,6 +167,26 @@ as it is, so Compare should report no differences; rename them afterwards. It re
 could not be read (a group made from half of somebody's doors would take the other half away), and
 an unnamed fob becomes a person called "Fob 12345" until *Set name…* fixes it.
 
+### Bringing the iVMS groups over
+
+`dvrtool access import-groups --policy access-control-policy.json [--rename Employes=Employees] [--force]`
+(`IvmsGroupImport` in Core, pure and tested) turns the iVMS policy's groups into door groups in the
+site data — this computer's, or the site server's when paired. It reads every panel (`--panels` /
+`OCB_PANELS`, as the other `access` verbs) and **never writes one**:
+
+* Each policy group becomes a group of the same name (or its `--rename`), with the policy's doors;
+  one that already exists by either name is updated in place, keeping its id. Door names are filled
+  in from iVMS (the `_ocbN` suffix and stray spaces removed) only where none is recorded, and panels
+  are registered and named as iVMS named them.
+* **A member goes in only when the site data knows them by name, holds a fob for them, and that fob
+  is live on a panel today.** The policy is known to keep people who left; making them members
+  would give their doors back on the next Apply. Everyone left out is listed with the reason.
+* The group's membership becomes exactly those live members; groups the policy does not name are
+  untouched.
+* It refuses if any panel is unreadable or a policy door's panel was not read.
+* It prints what **Apply to panels** would then do — on a faithful import, nothing — and saves only
+  with `--force`. Schedules are not carried: a non-24/7 iVMS group gets a note saying so.
+
 ## 7. Door codes & fobs
 
 The old Access tab. *Load fobs* reads the picked panels — **all saved panels when none is ticked** —
@@ -193,9 +213,9 @@ opens a dialog that is also reachable elsewhere — nothing lives only on Home.
 * **One site per profile.** A technician's workstation that holds several customers' panels pools
   them in one local site-data file. Pair with the customer's site server, or give each customer its
   own profile with `DVRTOOL_PROFILE_DIR`.
-* Door groups are GUI-only; the CLI has no `groups` verbs yet (`dvrtool site export` reads them).
-  The older `access onboard | offboard | reconcile` verbs still work from the policy file and are
-  independent of door groups.
+* Door groups are edited in the GUI. The CLI's one groups verb is `dvrtool access import-groups`
+  (below); `dvrtool site export` reads them. The older `access onboard | offboard | reconcile`
+  verbs still work from the policy file and are independent of door groups.
 * Groups carry doors, not schedules: every grant is on the panel's 24×7 plan.
 * `dvrtool server status | keys | pair` need an administrator prompt: the data folder is closed to
   everybody else, and from an ordinary prompt they say so (status still reports the service).

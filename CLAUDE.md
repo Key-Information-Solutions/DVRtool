@@ -94,7 +94,9 @@ wrong key, an MSI upgrade over the running service (~10 s unreachable, no reboot
 certificate untouched) and an uninstall that removed the service and its firewall rule and kept
 the data. `server status | keys | pair` need an administrator prompt and say so.
 **Not exercised live: Apply and Suggest against a real panel, and a second physical computer
-across the LAN.** One site per profile: a technician PC pools
+across the LAN.** `dvrtool access import-groups` (`IvmsGroupImport`, 2026-12-16) copies the
+iVMS policy's groups in, admitting only members whose fob is live on a panel today (the policy keeps
+leavers). One site per profile: a technician PC pools
 every saved panel into one local file.
 
 **Device ports:** The three ports an NVR record carries are per-vendor, not universal — the
