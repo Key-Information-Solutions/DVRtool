@@ -758,7 +758,7 @@ public partial class MainWindow
             parts.Add((outcomes is null ? "The doors do not match the groups: " : "Still different: ") +
                       string.Join(", ", kinds) + "." +
                       (plan.Lockouts > 0
-                          ? $" {Plural(plan.Lockouts, "change closes", "changes close")} a door somebody can open today."
+                          ? $" {Plural(plan.Lockouts, "change takes away", "changes take away")} a door somebody can open now."
                           : ""));
         }
         else if (outcomes is null)
@@ -815,8 +815,8 @@ public partial class MainWindow
                 : "");
 
         text += plan.Lockouts > 0
-            ? $"\n\n{Plural(plan.Lockouts, "change CLOSES", "changes CLOSE")} a door somebody can open today (listed first)."
-            : "\n\nNo door that opens today is closed by this.";
+            ? $"\n\n{Plural(plan.Lockouts, "change TAKES AWAY", "changes TAKE AWAY")} a door somebody can open now (listed first)."
+            : "\n\nNothing is taken away: everybody keeps every door they can open now.";
         text += "\n\nThis changes physical door access. Each change is read back from its panel and reported. " +
                 "Fobs that are in no group are not touched.";
 

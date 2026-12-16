@@ -290,8 +290,8 @@ public partial class MainWindow
             string.Join("\n", lines) +
             (plan.Changes.Count > shown ? $"\n  …and {plan.Changes.Count - shown} more." : "");
         text += plan.Lockouts > 0
-            ? $"\n\n{Plural(plan.Lockouts, "change CLOSES", "changes CLOSE")} a door they can open today (listed first)."
-            : "\n\nNo door they can open today is closed by this.";
+            ? $"\n\n{Plural(plan.Lockouts, "change TAKES AWAY", "changes TAKE AWAY")} a door they can open now (listed first)."
+            : "\n\nNothing is taken away: they keep every door they can open now.";
         text += "\n\nThis changes physical door access. Each change is read back from its panel and reported. " +
                 "Nobody else's fob is touched.";
         if (plan.IsPartial)
