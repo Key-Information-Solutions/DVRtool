@@ -708,11 +708,12 @@ public partial class MainWindow
     private string DescribeChange(DoorChange change) => change.Kind switch
     {
         DoorChangeKind.Grant => $"Add the fob to this panel — opens {DoorNames(change.PanelId, change.WantedDoors)}",
-        DoorChangeKind.Revoke => $"Turn the fob off on this panel — closes {DoorNames(change.PanelId, change.Removed)}",
+        DoorChangeKind.Revoke => $"Turn the fob off on this panel — revokes {DoorNames(change.PanelId, change.Removed)}",
         _ => string.Join("; ", new[]
         {
+            // The revoke first: it is the half that locks somebody out.
+            change.Removed.Count > 0 ? $"revokes {DoorNames(change.PanelId, change.Removed)}" : null,
             change.Added.Count > 0 ? $"opens {DoorNames(change.PanelId, change.Added)}" : null,
-            change.Removed.Count > 0 ? $"closes {DoorNames(change.PanelId, change.Removed)}" : null,
         }.Where(part => part is not null)) is { Length: > 0 } text
             ? char.ToUpper(text[0]) + text[1..]
             : "Rewrite the door list",
@@ -758,7 +759,7 @@ public partial class MainWindow
             parts.Add((outcomes is null ? "The doors do not match the groups: " : "Still different: ") +
                       string.Join(", ", kinds) + "." +
                       (plan.Lockouts > 0
-                          ? $" {Plural(plan.Lockouts, "change takes away", "changes take away")} a door somebody can open now."
+                          ? $" {Plural(plan.Lockouts, "change revokes", "changes revoke")} a door somebody can open now."
                           : ""));
         }
         else if (outcomes is null)
@@ -814,11 +815,9 @@ public partial class MainWindow
                 ? $"\n  …and {plan.Changes.Count - shown} more, all listed on the page behind this box."
                 : "");
 
-        text += plan.Lockouts > 0
-            ? $"\n\n{Plural(plan.Lockouts, "change TAKES AWAY", "changes TAKE AWAY")} a door somebody can open now (listed first)."
-            : "\n\nNothing is taken away: everybody keeps every door they can open now.";
-        text += "\n\nThis changes physical door access. Each change is read back from its panel and reported. " +
-                "Fobs that are in no group are not touched.";
+        if (plan.Lockouts > 0)
+            text += $"\n\n{Plural(plan.Lockouts, "change REVOKES", "changes REVOKE")} a door somebody can open now.";
+        text += "\n\nThis changes physical door access. Are you sure you want to apply?";
 
         if (plan.IsPartial)
             text += "\n\nPARTIAL — " +

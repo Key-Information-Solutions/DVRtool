@@ -85,7 +85,12 @@ fob *and* keypad door code they carry, the panels hold both as a card number; do
 per panel) plus a line per unnamed fob; double-click / *Add person…* opens `PersonWindow`, whose
 Save (`MainWindow.People.cs`) is **`DoorGroupPlan.ForPerson`** — the group Apply narrowed to one
 person plus revokes for credentials taken off them — read, default-No question, save site data,
-write, read back; nobody else's card is ever in it. `PersonEdit` carries the new person's id from
+write, read back; nobody else's card is ever in it. The question says **only what changes**
+(`DescribePersonChange`; a count line only when a door is revoked) and, on a site that has groups,
+**Save with no group ticked** never writes that state: a new person is refused in the window (OK
+box + red line, edits kept), and somebody who was in a group gets the delete question with a
+reason and Yes/No (`RemovePeopleWindow` `lead`) — both decided in `PersonWindow.OnSave`, so *Take
+away all access…* (which calls `SaveAsync` directly) is unaffected. `PersonEdit` carries the new person's id from
 window open so a re-applied save stays one person; a new person named like exactly one existing
 person asks *same person?* and merges. A credential new to every panel takes the person's other
 credentials' end date. *Set name…* is gone (the window replaces it); *Revoke…* is *Turn off a fob or

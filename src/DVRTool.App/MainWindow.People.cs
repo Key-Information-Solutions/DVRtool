@@ -283,17 +283,25 @@ public partial class MainWindow
             .OrderByDescending(c => c.Removed.Count > 0)
             .ThenBy(c => c.Fob, StringComparer.Ordinal)
             .Take(shown)
-            .Select(c => $"  {c.Fob} on {c.PanelName}: {DescribeChange(c)}");
+            .Select(DescribePersonChange);
 
+        // Only what changes is said: no line for what stays as it is.
+        int doors = plan.Changes.Sum(c => c.Added.Count + c.Removed.Count);
         string text =
-            $"Save {edit.Name} — {Plural(plan.Changes.Count, "change", "changes")} at the doors?\n\n" +
+            $"Save {edit.Name} — " +
+            (doors > 0
+                ? $"{Plural(doors, "door", "doors")} to be modified"
+                : $"{Plural(plan.Changes.Count, "change", "changes")} at the door panels") + "\n\n" +
             string.Join("\n", lines) +
-            (plan.Changes.Count > shown ? $"\n  …and {plan.Changes.Count - shown} more." : "");
-        text += plan.Lockouts > 0
-            ? $"\n\n{Plural(plan.Lockouts, "change TAKES AWAY", "changes TAKE AWAY")} a door they can open now (listed first)."
-            : "\n\nNothing is taken away: they keep every door they can open now.";
-        text += "\n\nThis changes physical door access. Each change is read back from its panel and reported. " +
-                "Nobody else's fob is touched.";
+            (plan.Changes.Count > shown ? $"\n…and {plan.Changes.Count - shown} more." : "");
+        if (plan.Lockouts > 0)
+        {
+            text += $"\n\n{Plural(plan.Lockouts, "change REVOKES", "changes REVOKE")} a door they can open now.";
+            int adding = plan.Changes.Count(c => c.Added.Count > 0);
+            if (adding > 0)
+                text += $"\n{Plural(adding, "change adds", "changes add")} a door they are allowed to open.";
+        }
+        text += "\n\nThis changes physical door access. Are you sure you want to apply?";
         if (plan.IsPartial)
             text += "\n\nPARTIAL — " + string.Join(", ", plan.UnreadablePanels.Concat(plan.PanelsNotRead)) +
                     " could not be read from this computer; doors there stay as they are" +
@@ -301,6 +309,39 @@ public partial class MainWindow
         if (plan.Notes.Count > 0)
             text += "\n\n" + string.Join("\n", plan.Notes.Take(4));
         return text;
+    }
+
+    /// <summary>
+    /// One change in the save question. A change that both revokes and adds puts the two on
+    /// their own lines under the fob, the revoke first.
+    /// </summary>
+    private string DescribePersonChange(DoorChange change)
+    {
+        string Quoted(IReadOnlyList<int> doors) =>
+            string.Join(", ", doors.Order().Select(d => $"\"{_site.DoorLabel(change.PanelId, d)}\""));
+
+        string head = $"{change.Fob} on {change.PanelName}:";
+        switch (change.Kind)
+        {
+            case DoorChangeKind.Grant:
+                return $"{head} Add the fob to this panel — opens {Quoted(change.WantedDoors)}";
+            case DoorChangeKind.Revoke:
+                return change.Removed.Count > 0
+                    ? $"{head} Turn the fob off on this panel — REVOKES {Quoted(change.Removed)}"
+                    : $"{head} Turn the fob off on this panel";
+        }
+
+        var parts = new List<string>();
+        if (change.Removed.Count > 0)
+            parts.Add($"REVOKE {Quoted(change.Removed)}");
+        if (change.Added.Count > 0)
+            parts.Add($"Access to {Quoted(change.Added)}");
+        return parts.Count switch
+        {
+            0 => $"{head} Rewrite the door list",
+            1 => $"{head} {parts[0]}",
+            _ => head + string.Concat(parts.Select(part => "\n        " + part)),
+        };
     }
 
     /// <summary>What the panels did, failures first; a failure is a dialog, never only the status bar.</summary>
@@ -374,7 +415,9 @@ public partial class MainWindow
     }
 
     /// <summary>The Person window's Delete person…: true when they were removed and the window may close.</summary>
-    private async Task<bool> RemovePersonFromWindowAsync(Window owner, string personId)
+    /// <param name="lead">Why the question is being asked when it was not Delete person… that
+    /// was pressed (a Save with every group unticked); it opens the question, which then asks Yes/No.</param>
+    private async Task<bool> RemovePersonFromWindowAsync(Window owner, string personId, string? lead)
     {
         if (_site.Person(personId) is not { } person)
         {
@@ -382,15 +425,15 @@ public partial class MainWindow
             return true;
         }
         return await RemoveRowsAsync(owner,
-            [new PersonRow(person.Id, person.Name, person.Fobs, "", "", "", "")]);
+            [new PersonRow(person.Id, person.Name, person.Fobs, "", "", "", "")], lead);
     }
 
-    private async Task<bool> RemoveRowsAsync(Window owner, IReadOnlyList<PersonRow> rows)
+    private async Task<bool> RemoveRowsAsync(Window owner, IReadOnlyList<PersonRow> rows, string? lead = null)
     {
         if (rows.Count == 0)
             return false;
         bool removed = false;
-        await RunAccessWorkAsync(async ct => removed = await RemoveCoreAsync(owner, rows, ct));
+        await RunAccessWorkAsync(async ct => removed = await RemoveCoreAsync(owner, rows, lead, ct));
         return removed;
     }
 
@@ -401,7 +444,8 @@ public partial class MainWindow
     /// the people out of the site data — all but those whose revoke did not take, so a fob that
     /// still opens a door keeps its name.
     /// </summary>
-    private async Task<bool> RemoveCoreAsync(Window owner, IReadOnlyList<PersonRow> rows, CancellationToken ct)
+    private async Task<bool> RemoveCoreAsync(Window owner, IReadOnlyList<PersonRow> rows, string? lead,
+        CancellationToken ct)
     {
         int gen = ++_accessGen;
         if (!_siteLoaded || _siteProblem is not null)
@@ -432,7 +476,7 @@ public partial class MainWindow
         if (!anyFob)
         {
             // Names only — nothing a panel holds.
-            if (!RemovePeopleWindow.Ask(owner, targets, null, "Nothing is written to a door panel."))
+            if (!RemovePeopleWindow.Ask(owner, targets, null, "Nothing is written to a door panel.", lead))
                 return CanceledRemoval();
             return await SaveRemovalAsync(targets, keep: []);
         }
@@ -447,7 +491,7 @@ public partial class MainWindow
             if (!RemovePeopleWindow.Ask(owner, targets,
                     "No door panels are saved on this computer — these fobs and codes are NOT turned off. " +
                     "Only the names are removed; whatever the numbers open now they keep opening.",
-                    "Nothing is written to a door panel."))
+                    "Nothing is written to a door panel.", lead))
                 return CanceledRemoval();
             return await SaveRemovalAsync(targets, keep: []);
         }
@@ -485,7 +529,7 @@ public partial class MainWindow
               $"{Plural(plan.Changes.Select(c => c.PanelLabel).Distinct(StringComparer.OrdinalIgnoreCase).Count(), "door panel", "door panels")}; " +
               "each is read back from its panel and reported. Nobody else's fob is touched."
             : "None of these numbers is switched on at a panel that answered, so nothing is written to a door panel.";
-        if (!RemovePeopleWindow.Ask(owner, targets, warning, footer))
+        if (!RemovePeopleWindow.Ask(owner, targets, warning, footer, lead))
             return CanceledRemoval();
 
         var keep = new HashSet<string>(StringComparer.Ordinal);

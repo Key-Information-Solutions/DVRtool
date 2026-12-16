@@ -59,7 +59,7 @@ public partial class PersonWindow : Window
     private readonly bool _canWrite;
     private readonly Func<string, string> _fobStatus;
     private readonly Func<Window, PersonEdit, Task<bool>> _save;
-    private readonly Func<Window, string, Task<bool>> _remove;
+    private readonly Func<Window, string, string?, Task<bool>> _remove;
     private readonly ObservableCollection<FobItem> _fobs = [];
     private readonly List<GroupItem> _groups = [];
     private bool _ready; // the constructor's own box fills raise TextChanged before the lists exist
@@ -74,7 +74,7 @@ public partial class PersonWindow : Window
     /// <param name="canWrite">False shows the person read-only, with <paramref name="readOnlyReason"/>.</param>
     public PersonWindow(SiteData site, SitePerson? person, string? startFob,
         Func<string, string> fobStatus, Func<Window, PersonEdit, Task<bool>> save,
-        Func<Window, string, Task<bool>> remove, bool canWrite, string? readOnlyReason)
+        Func<Window, string, string?, Task<bool>> remove, bool canWrite, string? readOnlyReason)
     {
         InitializeComponent();
         _site = site;
@@ -143,12 +143,14 @@ public partial class PersonWindow : Window
         GroupNote.Text = _site.Groups.Count == 0
             ? "There are no door groups yet — make them on the Door groups page. Until then DVRTool does not change this person's doors."
             : ticked > 0
-                ? "Their fobs and codes open exactly the doors of the groups ticked. On Save, any other door they open is closed."
+                ? "Their fobs and codes open exactly the doors of the groups ticked. On Save, any other door they can open is revoked."
                 : _wasManaged
-                    ? "In no group: Save stops managing their doors and leaves them as they are now. " +
-                      "To close their doors, use Take away all access."
-                    : "In no group, so DVRTool does not change their doors — a fob or code added here opens nothing. " +
-                      "Tick a group to give them doors.";
+                    ? "No group ticked: they would lose all door access, so Save asks whether to delete them. " +
+                      "To keep their name and turn their fobs off instead, use Take away all access."
+                    : _isNew
+                        ? "Tick at least one group — a new person in no group cannot be saved."
+                        : "In no group, so DVRTool does not change their doors — a fob or code added here opens nothing. " +
+                          "Tick a group to give them doors.";
 
         if (_canWrite && !_busy)
         {
@@ -223,9 +225,30 @@ public partial class PersonWindow : Window
         Refresh();
     }
 
-    private async void OnSave(object sender, RoutedEventArgs e) =>
+    private async void OnSave(object sender, RoutedEventArgs e)
+    {
+        // A site with no groups at all still keeps names; the rules below need a group to tick.
+        if (!_busy && CheckedGroups.Count == 0 && _site.Groups.Count > 0)
+        {
+            if (_isNew)
+            {
+                // Nothing would reach a door panel, so say so and stay here with the work intact.
+                MessageBox.Show(this,
+                    "You are adding someone, but assigned them no door groups.\n\nPlease select at least one group.",
+                    "DVRTool", MessageBoxButton.OK, MessageBoxImage.Information);
+                ComplaintText.Text = "No groups selected, nothing to save.";
+                return;
+            }
+            if (_wasManaged)
+            {
+                // Out of every group means no doors at all, which is a delete: ask it as one.
+                await DeleteAsync("There are no groups selected, so this person will lose all door access.");
+                return;
+            }
+        }
         await SaveAsync(new PersonEdit(_personId, _isNew, NameBox.Text.Trim(),
             _fobs.Select(f => f.Fob).ToList(), CheckedGroups, _turnOff.ToList()));
+    }
 
     private async void OnTakeAway(object sender, RoutedEventArgs e)
     {
@@ -244,7 +267,10 @@ public partial class PersonWindow : Window
     /// Removes this person as they are saved — not as edited here: the question names the fobs
     /// the site data holds for them, which are the ones the panels may still honour.
     /// </summary>
-    private async void OnDelete(object sender, RoutedEventArgs e)
+    private async void OnDelete(object sender, RoutedEventArgs e) => await DeleteAsync(null);
+
+    /// <param name="lead">Why the question is asked when Delete person… was not what was pressed.</param>
+    private async Task DeleteAsync(string? lead)
     {
         if (_busy || _isNew)
             return;
@@ -255,7 +281,7 @@ public partial class PersonWindow : Window
         bool done = false;
         try
         {
-            done = await _remove(this, _personId);
+            done = await _remove(this, _personId, lead);
         }
         finally
         {

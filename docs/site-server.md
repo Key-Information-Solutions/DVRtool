@@ -142,6 +142,8 @@ different.
 * **Taking somebody out of their last group does not take their doors away** — it stops managing
   them. The page says so at that moment. To remove access, open the person on *Door codes &
   fobs* and press **Take away all access…** (or **Turn off a fob or code…** for one number).
+  (This is the Door groups page. The Person window no longer saves that state: unticking every
+  group there asks whether to delete the person — §7.)
 * **Revoking a fob that belongs to a group member also takes the fob off their name** — from the
   app's *Revoke…* and from `dvrtool access revoke` alike (`SiteData.WithFobRevoked`) — so the next
   Apply does not hand it back. If the site data cannot be written at that moment (server away, or a
@@ -223,9 +225,16 @@ groups' doors; in no group, DVRTool leaves their doors alone (a credential added
    somebody else is refused with their name).
 2. A **new person whose name matches one existing person** (names compared as imports compare them)
    asks *same person?* — Yes adds the credentials and groups to them, so nobody becomes two people.
-3. A save that cannot change a door (in no group, nothing to turn off) goes straight to the site data.
-4. Otherwise every saved panel is read, and a default-No question lists every door that opens or
-   closes, closures first. No = nothing saved, the window stays open with the edits.
+3. **No group ticked** (2026-12-16, on a site that has groups): a **new** person is not saved — an OK
+   box says to select at least one group and the window stays open, edits intact, with *No groups
+   selected, nothing to save.* in red. A person who **was in a group** would lose every door, so Save
+   asks the delete question instead (below, opened with that reason, Yes / No); No returns to the
+   window with nothing saved. An existing person who was never in a group, and any person on a site
+   with no groups, still saves straight to the site data.
+4. Otherwise every saved panel is read, and a default-No question lists only what changes: one line
+   per fob and panel (a change that both revokes and adds puts the two on their own lines, the revoke
+   first), then a count line only when a door is revoked. No = nothing saved, the window stays open
+   with the edits.
 5. Yes = the site data is saved, then each card is written exactly as Apply writes it (identity
    re-checked on the write connection, `MovedSince`, read back) and the list is re-read. Nobody
    else's card is part of it — fixing other people stays with *Apply to panels*.

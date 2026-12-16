@@ -12,10 +12,18 @@ public partial class RemovePeopleWindow : Window
 {
     /// <param name="warning">What could not be checked (a panel that did not answer), or null.</param>
     /// <param name="footer">What will be written, in words.</param>
-    public RemovePeopleWindow(IReadOnlyList<RemovalTarget> targets, string? warning, string footer)
+    /// <param name="lead">Set when the question comes from somewhere other than a Delete command
+    /// (a Save with every group unticked): it opens the text, and the buttons become Yes / No.</param>
+    public RemovePeopleWindow(IReadOnlyList<RemovalTarget> targets, string? warning, string footer, string? lead = null)
     {
         InitializeComponent();
         HeadingText.Text = PersonRemoval.Heading(targets);
+        if (lead is { Length: > 0 })
+        {
+            HeadingText.Text = $"{lead}\n\n{HeadingText.Text}\n\nDelete this person?";
+            ConfirmButton.Content = "Yes";
+            CancelButton.Content = "No";
+        }
         if (targets.Count > 1)
         {
             LinesList.ItemsSource = PersonRemoval.Lines(targets);
@@ -37,6 +45,7 @@ public partial class RemovePeopleWindow : Window
     }
 
     /// <summary>True only for Confirm.</summary>
-    public static bool Ask(Window owner, IReadOnlyList<RemovalTarget> targets, string? warning, string footer) =>
-        new RemovePeopleWindow(targets, warning, footer) { Owner = owner }.ShowDialog() == true;
+    public static bool Ask(Window owner, IReadOnlyList<RemovalTarget> targets, string? warning, string footer,
+        string? lead = null) =>
+        new RemovePeopleWindow(targets, warning, footer, lead) { Owner = owner }.ShowDialog() == true;
 }
