@@ -36,11 +36,22 @@ public static class SitePairing
         var info = await remote.GetInfoAsync(ct).ConfigureAwait(false);
         var data = await remote.LoadAsync(ct).ConfigureAwait(false);
 
+        // A computer whose names live only in the classic name map (it never had a site-data
+        // file) must have them written down as local site data before the pairing: the mirror
+        // below would otherwise replace that map with the server's copy, and `site push` —
+        // which reads the local site data — would find nothing left to push. On 2026-12-16
+        // pairing a workstation with a brand-new, empty server wiped its 132 names this way.
+        if (!local.IsEmpty && !File.Exists(LocalSiteStore.DefaultPath))
+            await new LocalSiteStore().UpdateAsync(_ => local with { }, ct).ConfigureAwait(false);
+
         SiteConnectionStore.Save(connection with
         {
             SiteName = info.SiteName.Length > 0 ? info.SiteName : connection.SiteName,
         });
-        SiteStores.MirrorNames(data);
+        // Never mirror a server with fewer people over the names this computer holds; the map
+        // catches up once they are pushed.
+        if (data.People.Count >= local.People.Count)
+            SiteStores.MirrorNames(data);
         return new SitePairingResult(info, data, local);
     }
 
