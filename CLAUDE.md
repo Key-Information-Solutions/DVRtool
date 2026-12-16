@@ -79,9 +79,17 @@ or the next Apply would hand the doors back. *Apply to panels* is
 gated like the fob revoke (fresh read, default-No dialog listing closures first, identity re-check
 on the write connection, every card read back), plus `DoorChange.MovedSince`: each card is read
 again on the write connection and **a card that changed since the comparison is not written** — a
-fob revoked elsewhere while the dialog sat open must not be switched back on. The old Access tab is **Door codes & fobs** (names
-from `_site`, *Set name…*, iVMS import into the site data, one-off addresses in an expander; with
-no panel ticked it reads **all saved panels**). The window opens on **Home** (`MainWindow.Home.cs`)
+fob revoked elsewhere while the dialog sat open must not be switched back on. The old Access tab is **Door codes & fobs**, **person-centric since
+2026-12-16** (`docs/site-server.md` §7): one line per person (`PersonAccess.Rows` in Core — every
+fob *and* keypad door code they carry, the panels hold both as a card number; doors are the union
+per panel) plus a line per unnamed fob; double-click / *Add person…* opens `PersonWindow`, whose
+Save (`MainWindow.People.cs`) is **`DoorGroupPlan.ForPerson`** — the group Apply narrowed to one
+person plus revokes for credentials taken off them — read, default-No question, save site data,
+write, read back; nobody else's card is ever in it. `PersonEdit` carries the new person's id from
+window open so a re-applied save stays one person; a new person named like exactly one existing
+person asks *same person?* and merges. A credential new to every panel takes the person's other
+credentials' end date. *Set name…* is gone (the window replaces it); *Revoke…* is *Turn off a fob or
+code…*. With no panel ticked the page reads **all saved panels**. The window opens on **Home** (`MainWindow.Home.cs`)
 — tiles that only select a tab or open a dialog reachable elsewhere; tab code refers to tabs by
 `x:Name`, never by index. Every page opens with a one-line `PageIntro` saying what it is for and
 what to press first (the Live one is `LiveIntroText`, hidden with the toolbar in fullscreen); keep
@@ -239,11 +247,11 @@ been fired yet**; everything else is verified live on Site A's pair (2026-09-17)
 fobs** tab (the "Access tab" until 2026-12-15; `src/DVRTool.App`, `MainWindow.Access.cs`) for viewing
 rosters and naming cardholders; the
 `access` CLI command group provides the same reads **plus** the gated writes (`grant`/`revoke`) for
-automation. The tab's one write is **Revoke…** (2026-09-15, `CardRevokePlan` in Core): re-read the
+automation. The tab's per-number write is **Turn off a fob or code…** (the *Revoke…* of 2026-09-15, `CardRevokePlan` in Core): re-read the
 fleet, confirm against a dialog that names every panel and door and defaults to No, write, read each
 fob back. A bare `grant` stays CLI-only, since the door/right-plan pairing is the trap that silently
-makes a card that opens nothing; the GUI's grants come only from **Door groups → Apply to panels**
-(2026-12-15, above), which writes through the same canaried `UpsertCardAsync`. Panels are saveable devices since 2026-08-26 (`SavedDevice.Kind = "panel"` — SDK port
+makes a card that opens nothing; the GUI's grants come only from door groups — **Door groups → Apply
+to panels** (2026-12-15) or a Person-window Save (2026-12-16, above) — which write through the same canaried `UpsertCardAsync`. Panels are saveable devices since 2026-08-26 (`SavedDevice.Kind = "panel"` — SDK port
 only, own credentials, serial-bound on first roster read); the Access tab reads saved panels plus
 ad-hoc typed addresses, and the GUI **Users tab** has two modes — DVR/NVR login accounts and
 Access-control cardholders — each a read-only matrix (row per user/fob, column per selected
@@ -258,7 +266,7 @@ cardholder names**, and `dwModifyParamType` plus the door/right-plan pairing are
 silently produce a card that never opens a door.
 
 **Name enrichment:** Because the panels hold no names, cardholder names are imported **one-way** from
-iVMS/NVMS, or typed (*Set name…*). The import surface is the Door codes & fobs tab's "Bring names
+iVMS/NVMS, or typed (the Person window). The import surface is the Door codes & fobs tab's "Bring names
 over from iVMS-4200" expander (Import CSV / Import from iVMS database / Cache key / Clear map); the `access identity` verbs are the CLI/automation
 equivalent (`src/DVRTool.Vendors.HikvisionIvms`): `--import-csv` (the supported plaintext Person export —
 complete path), `--import-ivms` (reads the live SQLCipher DB and decodes each `Card.CardNo` directly to

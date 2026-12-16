@@ -84,7 +84,9 @@ public sealed record DoorChange(
 /// </para>
 /// <para>
 /// A new card takes its validity window from the same fob's card on another panel, so one
-/// person's fob ends on the same day everywhere; with none to copy, it runs from now for
+/// person's fob ends on the same day everywhere — or, for a credential new to every panel (a
+/// second fob, a door code), the end date of the person's other credentials, starting now;
+/// with none to copy, it runs from now for
 /// <see cref="AccessProvisioner.DefaultValidity"/>. An existing card is written back as it was
 /// read with only its doors changed.
 /// </para>
@@ -120,7 +122,58 @@ public sealed record DoorGroupPlan
     /// <summary>Changes that close at least one door somebody can open today.</summary>
     public int Lockouts => Changes.Count(c => c.Removed.Count > 0);
 
-    public static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now)
+    public static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now) =>
+        For(site, roster, now, onlyPersonId: null);
+
+    /// <summary>
+    /// The plan for one person: what saving the Person window would write. The same rules as
+    /// the whole-site plan, applied to that person alone — plus, for each fob in
+    /// <paramref name="fobsToTurnOff"/> (a fob taken off them, or all of them for "take away
+    /// all access"), a revoke on every panel where it still works.
+    /// </summary>
+    /// <remarks>
+    /// Nobody else's card is ever part of it, so saving one person can never quietly fix (or
+    /// break) another's doors; that remains the Door groups page's Apply.
+    /// </remarks>
+    public static DoorGroupPlan ForPerson(SiteData site, string personId, IEnumerable<string> fobsToTurnOff,
+        AccessRoster roster, DateTime now)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(roster);
+        var person = site.Person(personId)
+                     ?? throw new SiteDataException("That person is not in the site data.");
+        var plan = For(site, roster, now, personId);
+
+        var off = fobsToTurnOff
+            .Select(f => f?.Trim() ?? "")
+            .Where(f => f.Length > 0)
+            .DistinctBy(AccessRoster.NormalizeCardNo)
+            .ToList();
+        if (off.Count == 0)
+            return plan;
+
+        var changes = plan.Changes.ToList();
+        foreach (string fob in off)
+        {
+            string key = AccessRoster.NormalizeCardNo(fob);
+            // A fob still on the person and in a group is the group plan's to decide.
+            if (changes.Any(c => AccessRoster.NormalizeCardNo(c.Fob) == key))
+                continue;
+            foreach (var result in roster.Panels.Where(r => r.Ok))
+            {
+                var card = result.Cards.FirstOrDefault(c => AccessRoster.NormalizeCardNo(c.CardNo) == key);
+                if (card is not { Valid: true })
+                    continue;
+                var panel = site.FindPanel(result.Serial, result.PanelHost);
+                changes.Add(new DoorChange(person.Id, person.Name, fob,
+                    panel?.Id ?? result.PanelHost, result.PanelHost, panel?.DisplayName ?? result.PanelHost,
+                    DoorChangeKind.Revoke, card.Doors.Distinct().Order().ToList(), [], Write: null));
+            }
+        }
+        return plan with { Changes = changes };
+    }
+
+    private static DoorGroupPlan For(SiteData site, AccessRoster roster, DateTime now, string? onlyPersonId)
     {
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(roster);
@@ -140,7 +193,12 @@ public sealed record DoorGroupPlan
                 read[panel.Id] = result;
         }
 
-        var grouped = site.Groups.SelectMany(g => g.Doors).Select(d => d.PanelId).Distinct().ToList();
+        IEnumerable<string> groupedPanels = onlyPersonId is null
+            ? site.Groups.SelectMany(g => g.Doors).Select(d => d.PanelId)
+            : site.Person(onlyPersonId) is { } only
+                ? site.DoorsFor(only).Keys
+                : Enumerable.Empty<string>();
+        var grouped = groupedPanels.Distinct().ToList();
         var notRead = grouped
             .Where(id => !read.ContainsKey(id))
             .Select(id => site.Panel(id)?.DisplayName ?? id)
@@ -153,7 +211,8 @@ public sealed record DoorGroupPlan
         var notes = new List<string>();
         int inStep = 0;
 
-        foreach (var person in site.People.Where(p => p.GroupIds.Count > 0)
+        foreach (var person in site.People.Where(p => p.GroupIds.Count > 0 &&
+                                                       (onlyPersonId is null || p.Id == onlyPersonId))
                      .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
         {
             if (person.Fobs.Count == 0)
@@ -163,6 +222,15 @@ public sealed record DoorGroupPlan
             }
 
             var wantedByPanel = site.DoorsFor(person);
+            var personKeys = person.Fobs.Select(AccessRoster.NormalizeCardNo).ToHashSet(StringComparer.Ordinal);
+            // A brand-new credential (a second fob, a door code) ends when the person's other
+            // credentials do: one person's access has one end date.
+            var personWindow = read.Values
+                .SelectMany(r => r.Cards)
+                .Where(c => c.Valid && personKeys.Contains(AccessRoster.NormalizeCardNo(c.CardNo)) &&
+                            c.ValidUntil is { } end && end > now)
+                .OrderByDescending(c => c.ValidUntil)
+                .FirstOrDefault();
             foreach (string fob in person.Fobs)
             {
                 string key = AccessRoster.NormalizeCardNo(fob);
@@ -234,8 +302,9 @@ public sealed record DoorGroupPlan
                     }
 
                     // Absent, or present but revoked: (re)issue it with a bounded window.
+                    var template = sibling ?? personWindow;
                     DateTime from = sibling?.ValidFrom ?? now;
-                    DateTime end = sibling?.ValidUntil ?? now + AccessProvisioner.DefaultValidity;
+                    DateTime end = template?.ValidUntil ?? now + AccessProvisioner.DefaultValidity;
                     var write = card is null
                         ? new AccessCard
                         {

@@ -461,7 +461,7 @@ public partial class MainWindow
             MessageBox.Show(this,
                 _site.People.Count == 0
                     ? "DVRTool has no names yet.\n\nUse New person… here, or name the fobs on the Door codes & fobs page " +
-                      "(Load fobs, click a fob, Set name…)."
+                      "(Add person…, or double-click a fob with no name)."
                     : "Everybody DVRTool has a name for is already in this group.\n\nUse New person… for somebody new.",
                 "DVRTool", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -521,7 +521,7 @@ public partial class MainWindow
                 if (!string.Equals(holder.Name.Trim(), name, StringComparison.CurrentCultureIgnoreCase))
                     throw new SiteDataException(
                         $"Fob {fob} already belongs to {holder.Name}.\n\nUse Add people… to put them in this group, " +
-                        "or Set name… on the Door codes & fobs page if the name is wrong.");
+                        "or open them on the Door codes & fobs page if the name is wrong.");
                 // The same person, typed with different capitals: they join the group and
                 // their name stays exactly as it was.
             }
@@ -936,7 +936,7 @@ public partial class MainWindow
     /// Only fobs nobody has put in a group are offered: a person who is already managed has
     /// groups that say what they should open, and guessing a second answer from the panels
     /// would only blur it. A fob with no name gets one made from its number ("Fob 12345"),
-    /// because a group member has to be somebody; Set name… fixes it later.
+    /// because a group member has to be somebody; the Person window fixes it later.
     /// </remarks>
     private async Task SuggestGroupsAsync(CancellationToken ct)
     {

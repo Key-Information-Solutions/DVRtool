@@ -220,7 +220,7 @@
                                         <TextBlock DockPanel.Dock="Left" Style="{StaticResource HomeGlyph}" Text="&#xE8D7;"/>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource HomeTileTitle}" Text="Door codes &amp; fobs"/>
-                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Who holds which fob, the doors it opens, and take a fob away."/>
+                                            <TextBlock Style="{StaticResource HomeTileText}" Text="Everybody who can open a door: add a person, change their fobs, codes and groups, or take access away."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Button>
@@ -690,8 +690,7 @@
                                         <LineBreak/>
                                         <Bold>Access control</Bold> — the fobs on the door panels, one row<LineBreak/>
                                         per fob, one column per panel. Names are the ones on the<LineBreak/>
-                                        Door codes &amp; fobs page. Reads only — revoke a fob there,<LineBreak/>
-                                        and give doors with Door groups.
+                                        Door codes &amp; fobs page. Reads only — change people there.
                                     </TextBlock>
                                 </ComboBox.ToolTip>
                             </ComboBox>
@@ -730,7 +729,7 @@
                 <TabItem x:Name="AccessTab" Header="Door codes &amp; fobs">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Style="{StaticResource PageIntro}"
-                                   Text="Every fob the door panels hold: whose it is, which doors it opens, and until when. It is read from the panels themselves each time you press Load fobs."/>
+                                   Text="Everybody who can open a door: their fobs and door codes, their groups, and what they open on every panel. Press Load fobs to read the panels; double-click a person to change them, or Add person… for somebody new."/>
 
                         <!-- Where the names come from: this computer, or the site server. MainWindow.Site.cs. -->
                         <DockPanel DockPanel.Dock="Top" Margin="2,0,2,4">
@@ -763,6 +762,10 @@
                             <TextBox x:Name="AccessFilterBox" Width="170" TextChanged="OnAccessFilterChanged"
                                      VerticalContentAlignment="Center"
                                      ToolTip="Type part of a name, a fob number, a door or a group to narrow the list."/>
+                            <CheckBox x:Name="AccessShowAllBox" Content="Show people with no access"
+                                      Margin="12,0,0,0" VerticalAlignment="Center"
+                                      Checked="OnAccessShowAllChanged" Unchecked="OnAccessShowAllChanged"
+                                      ToolTip="Also list names that hold no fob on the panels read and are in no group — mostly leavers an iVMS import brought along."/>
                         </WrapPanel>
 
                         <TextBlock x:Name="AccessWarning" DockPanel.Dock="Top" Margin="2,4,2,0"
@@ -770,37 +773,32 @@
                                    Visibility="Collapsed"/>
 
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="2,6,2,0">
-                            <TextBlock Text="Selected fob " VerticalAlignment="Center"/>
-                            <TextBox x:Name="AccessRevokeCardBox" Width="110"
-                                     VerticalAlignment="Center"
-                                     ToolTip="Click a row in the list to fill this in; a fob that is not on screen can be typed."/>
-                            <Button x:Name="AccessSetNameButton" Content="Set name…" Click="OnSetFobName"
-                                    Margin="6,0,0,0" Padding="10,2">
+                            <Button Content="Add person…" Click="OnAddPerson" Padding="12,3" FontWeight="Bold">
                                 <Button.ToolTip>
                                     <TextBlock>
-                                        Says whose fob this is. The door panels store no names — only<LineBreak/>
-                                        fob numbers — so the name is kept by DVRTool: on this computer,<LineBreak/>
-                                        or on the site server when this computer is connected to one.<LineBreak/>
-                                        Nothing is written to a door panel.
+                                        Somebody new: a name, their fobs and door codes, and their door groups.<LineBreak/>
+                                        Save reads the panels and lists every door it opens before anything is written.
                                     </TextBlock>
                                 </Button.ToolTip>
                             </Button>
-                            <Button Content="Revoke…" Click="OnRevokeCard" Margin="6,0,0,0"
-                                    Padding="10,2">
+                            <Button x:Name="AccessOpenButton" Content="Open…" Click="OnOpenPerson" Margin="6,0,0,0"
+                                    Padding="10,3" IsEnabled="False"
+                                    ToolTip="Change the selected person's name, fobs, door codes or groups (or double-click them)."/>
+                            <Button Content="Turn off a fob or code…" Click="OnRevokeCard" Margin="6,0,0,0"
+                                    Padding="10,3">
                                 <Button.ToolTip>
                                     <TextBlock>
-                                        Turns this fob off on every panel where it works now —<LineBreak/>
-                                        the panels are read again first, the question names every door it<LineBreak/>
-                                        closes, and each change is read back and reported.<LineBreak/>
+                                        Turns one number off on every panel where it works now — a lost fob,<LineBreak/>
+                                        or a code that got out. The panels are read again first, the question<LineBreak/>
+                                        names every door it closes, and each change is read back and reported.<LineBreak/>
                                         <LineBreak/>
-                                        This removes physical door access. A panel that cannot be read is<LineBreak/>
-                                        not written to, and the fob may keep working there.
+                                        To take all of somebody's access away, open them and use<LineBreak/>
+                                        Take away all access.
                                     </TextBlock>
                                 </Button.ToolTip>
                             </Button>
-                            <TextBlock VerticalAlignment="Center" Margin="10,0,0,0"
-                                       Foreground="Gray"
-                                       Text="Revoke turns a fob off. To change which doors a person opens, use Door groups."/>
+                            <TextBlock VerticalAlignment="Center" Margin="10,0,0,0" Foreground="Gray"
+                                       Text="Double-click a person to change their fobs, door codes or groups."/>
                         </StackPanel>
 
                         <!-- One-time and technician-only controls, closed until somebody needs them. -->
@@ -908,23 +906,22 @@
 
                         <Grid Margin="0,4">
                             <DataGrid x:Name="AccessGrid" AutoGenerateColumns="False" IsReadOnly="True"
-                                      CanUserAddRows="False"
-                                      SelectionChanged="OnAccessRowSelected">
+                                      CanUserAddRows="False" SelectionMode="Single"
+                                      SelectionChanged="OnAccessRowSelected"
+                                      MouseDoubleClick="OnAccessRowDoubleClick">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Fob" Width="100"
-                                                        Binding="{Binding Card}"/>
                                     <DataGridTextColumn Header="Name" Width="170"
                                                         Binding="{Binding Name}"/>
-                                    <DataGridTextColumn Header="Door panel" Width="140"
-                                                        Binding="{Binding Panel}"/>
-                                    <DataGridTextColumn Header="Doors it opens" Width="210"
-                                                        Binding="{Binding Doors}"/>
-                                    <DataGridTextColumn Header="Works" Width="70"
-                                                        Binding="{Binding Valid}"/>
-                                    <DataGridTextColumn Header="Until" Width="130"
-                                                        Binding="{Binding ValidUntil}"/>
-                                    <DataGridTextColumn Header="Groups" Width="*"
+                                    <DataGridTextColumn Header="Fobs and codes" Width="150"
+                                                        Binding="{Binding FobsText}"/>
+                                    <DataGridTextColumn Header="Groups" Width="150"
                                                         Binding="{Binding Groups}"/>
+                                    <DataGridTextColumn Header="Doors they open" Width="*"
+                                                        Binding="{Binding Doors}"/>
+                                    <DataGridTextColumn Header="Works" Width="95"
+                                                        Binding="{Binding Works}"/>
+                                    <DataGridTextColumn Header="Until" Width="85"
+                                                        Binding="{Binding Until}"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="AccessEmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center"

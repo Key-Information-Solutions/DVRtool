@@ -11,22 +11,24 @@ using Microsoft.Win32;
 namespace DVRTool.App;
 
 /// <summary>
-/// The Door codes &amp; fobs page: every fob the door panels hold, whose it is and what it opens.
+/// The Door codes &amp; fobs page: one line per person with every fob and door code they carry,
+/// their groups and what they open — plus a line for each fob nobody has named.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Revoking a fob is the one write this page makes to a panel, and it is gated the way the
-/// CLI's <c>--force</c> gates it: the fleet is re-read first, a confirmation names every panel
-/// and door the write would close and defaults to No, and each write is read back before it is
-/// reported. Giving doors is the Door groups page's job (<c>MainWindow.DoorGroups.cs</c>) —
-/// a grant needs a door set, a validity window and a right plan, and the group plan is the one
-/// place that arithmetic lives (<c>docs/hikvision-access-control-findings.md</c>).
+/// The page writes to a panel in two ways, both gated the way the CLI's <c>--force</c> gates
+/// it (fresh read, a default-No question naming every door, every write read back): saving a
+/// person (<c>MainWindow.People.cs</c>), which is the door-group plan narrowed to that one
+/// person, and turning off one number (below). A grant is never made from a door list typed
+/// here: doors come from groups, because a grant needs a door set, a validity window and a
+/// right plan, and the group plan is the one place that arithmetic lives
+/// (<c>docs/hikvision-access-control-findings.md</c>).
 /// </para>
 /// <para>
 /// The panels store no identity at all — a credential there is a fob number, its doors and a
 /// validity window — so every name on this page, of a person, a panel or a door, comes from
 /// the site data (<c>MainWindow.Site.cs</c>): this computer's own file, or the site server
-/// the workstations share. Names are typed here (Set name…) or imported one-way from iVMS;
+/// the workstations share. Names are typed here (the Person window) or imported one-way from iVMS;
 /// nothing is written back toward iVMS. See <c>docs/site-server.md</c> and
 /// <c>docs/ivms-integration-findings.md</c> §5.
 /// </para>
@@ -39,18 +41,6 @@ public partial class MainWindow
     private int _accessGen;
     private CancellationTokenSource? _accessCts;
     private Task? _accessTask;
-
-    /// <summary>
-    /// One (panel, card) presence, flattened for the grid.
-    /// </summary>
-    /// <remarks>
-    /// Flattened rather than a column per panel: the fleet is whatever the operator typed,
-    /// so a per-panel column set would have to be rebuilt at runtime, and a fob's rights
-    /// differ per panel anyway — one row per presence is what an offboarding check reads.
-    /// </remarks>
-    private sealed record AccessRow(
-        string Card, string Name, string Panel, string Doors, string Valid, string ValidUntil,
-        string Groups);
 
     /// <summary>
     /// The last roster read, exactly as the panels gave it. Names are added when it is drawn
@@ -302,64 +292,46 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Draws the roster with today's names on it: people, panels, doors and groups all come
-    /// from the site data, so this runs again whenever that changes.
+    /// Draws the people list: one line per person with every fob and code they carry, and one
+    /// line per fob nobody has named. Names, groups and door names come from the site data,
+    /// so this runs again whenever that changes; before any panel read it lists the people the
+    /// site data knows, with nothing said about their doors.
     /// </summary>
     private void RenderRoster()
     {
-        if (_accessRoster is not { } raw)
+        string? selected = SelectedRowKey();
+        string needle = AccessFilterBox.Text.Trim();
+        bool showAll = AccessShowAllBox.IsChecked == true;
+        var all = PersonAccess.Rows(_site, _accessRoster, DateTime.Now, showAll);
+        var rows = all.Where(r => r.Matches(needle)).ToList();
+        AccessGrid.ItemsSource = rows;
+        if (selected is not null && rows.FirstOrDefault(r => RowKey(r) == selected) is { } again)
+            AccessGrid.SelectedItem = again;
+        AccessOpenButton.IsEnabled = AccessGrid.SelectedItem is PersonRow;
+
+        if (rows.Count > 0)
         {
-            AccessGrid.ItemsSource = null;
-            AccessEmptyHint.Text = _devices.Any(d => d.IsPanel)
-                ? "Press Load fobs to read the door panels."
-                : "No door panels are saved on this computer yet.\nPress “Add a door panel…” to start.";
-            AccessEmptyHint.Visibility = Visibility.Visible;
+            AccessEmptyHint.Visibility = Visibility.Collapsed;
             return;
         }
-
-        string? selectedFob = (AccessGrid.SelectedItem as AccessRow)?.Card;
-        string needle = AccessFilterBox.Text.Trim();
-        var roster = WithNames(raw);
-        var rows = new List<AccessRow>();
-        foreach (var entry in roster.Entries)
-        {
-            var person = _site.PersonForFob(entry.CardNo);
-            string groups = person is null
-                ? ""
-                : string.Join(", ", person.GroupIds
-                    .Select(id => _site.Group(id)?.Name)
-                    .Where(name => name is not null)
-                    .Order(StringComparer.CurrentCultureIgnoreCase));
-            foreach (var presence in entry.Presence)
-            {
-                var panel = SitePanelFor(raw, presence.PanelHost);
-                var row = new AccessRow(
-                    entry.CardNo,
-                    entry.Name ?? "",
-                    panel?.DisplayName ?? presence.PanelHost,
-                    DoorsText(panel, presence.Doors),
-                    presence.Valid ? "yes" : "no — revoked",
-                    presence.ValidUntil?.ToString("yyyy-MM-dd HH:mm") ?? "",
-                    groups);
-                if (needle.Length == 0 || RowMatches(row, needle))
-                    rows.Add(row);
-            }
-        }
-        AccessGrid.ItemsSource = rows;
-        if (selectedFob is not null && rows.FirstOrDefault(r => r.Card == selectedFob) is { } again)
-            AccessGrid.SelectedItem = again;
-
-        AccessEmptyHint.Text = roster.Entries.Count == 0
-            ? "The door panels that answered hold no fobs."
-            : $"Nothing matches “{needle}”.";
-        AccessEmptyHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        AccessEmptyHint.Text = all.Count > 0
+            ? $"Nothing matches “{needle}”."
+            : _accessRoster is not null
+                ? "The door panels that answered hold no fobs."
+                : _devices.Any(d => d.IsPanel)
+                    ? "Press Load fobs to read the door panels."
+                    : "No door panels are saved on this computer yet.\nPress “Add a door panel…” to start.";
+        AccessEmptyHint.Visibility = Visibility.Visible;
     }
 
-    private static bool RowMatches(AccessRow row, string needle) =>
-        new[] { row.Card, row.Name, row.Panel, row.Doors, row.Groups }
-            .Any(text => text.Contains(needle, StringComparison.CurrentCultureIgnoreCase));
+    /// <summary>What keeps a line selected across a redraw: the person, or the unnamed fob.</summary>
+    private static string RowKey(PersonRow row) => row.PersonId ?? "fob:" + row.FobsText;
+
+    private string? SelectedRowKey() => AccessGrid.SelectedItem is PersonRow row ? RowKey(row) : null;
 
     private void OnAccessFilterChanged(object sender, TextChangedEventArgs e) => RenderRoster();
+
+    private void OnAccessShowAllChanged(object sender, RoutedEventArgs e) => RenderRoster();
 
     /// <summary>A roster with the site's names on its fobs.</summary>
     private AccessRoster WithNames(AccessRoster roster) =>
@@ -386,78 +358,30 @@ public partial class MainWindow
             : string.Join(", ", doors.Order().Select(door =>
                 panel is null ? $"Door {door}" : _site.DoorLabel(panel.Id, door)));
 
-    // ----- names (kept by DVRTool, never by the panel) -----
-
-    /// <summary>
-    /// Says whose fob the selected one is. A site-data change only — nothing goes to a panel.
-    /// </summary>
-    private async void OnSetFobName(object sender, RoutedEventArgs e)
-    {
-        string fob = AccessRevokeCardBox.Text.Trim();
-        if (fob.Length == 0)
-        {
-            SetStatus("Click a fob in the list first, or type its number in the Selected fob box.");
-            return;
-        }
-        if (!_siteLoaded)
-            await RefreshSiteAsync();
-        if (!SiteCanWrite)
-        {
-            SetStatus(_siteProblem ?? "This computer can look at the site's names but not change them.");
-            return;
-        }
-
-        var holder = _site.PersonForFob(fob);
-        string? name = Dialogs.AskText(this, "Whose fob is this?",
-            $"Name of the person who holds fob {fob}." +
-            (holder is null ? "" : "\n\nClear the box to take the name off this fob.") +
-            "\n\nIf somebody with this exact name is already listed, the fob is added to them — " +
-            "that is how a person gets a second or a replacement fob.",
-            holder?.Name ?? "", okText: "Save", allowBlank: holder is not null);
-        if (name is null)
-            return;
-
-        if (name.Length == 0)
-        {
-            if (holder is { GroupIds.Count: > 0 } &&
-                MessageBox.Show(this,
-                    $"{holder.Name} is in {holder.GroupIds.Count} door group(s).\n\n" +
-                    $"Taking the name off fob {fob} leaves them in their groups with no fob, and " +
-                    "Door groups stops managing this fob. It does NOT turn the fob off — use Revoke… for that.\n\n" +
-                    "Take the name off?",
-                    "DVRTool", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-                != MessageBoxResult.Yes)
-                return;
-            if (await ChangeSiteAsync(site => site.WithoutFob(fob)))
-                SetStatus($"Fob {fob} has no name now.");
-            return;
-        }
-
-        if (!await ChangeSiteAsync(site => site.WithFobName(fob, name, source: "manual")))
-            return;
-        var now = _site.PersonForFob(fob);
-        SetStatus(now is { GroupIds.Count: > 0 } && holder is null
-            ? $"Fob {fob} is now {now.Name}'s. They are in {now.GroupIds.Count} door group(s) — " +
-              "press Apply to panels on the Door groups page to give this fob their doors."
-            : $"Fob {fob} is now {now?.Name ?? name}'s.");
-    }
-
     private void OnAddDoorPanel(object sender, RoutedEventArgs e) => AddDevice(asDoorPanel: true);
 
-    // ----- revoke (the one write this tab makes) -----
+    // ----- turning off one fob or code -----
 
-    /// <summary>
-    /// Keeps the fob box pointed at whatever row the operator is looking at, so "Revoke…" acts
-    /// on the line they just clicked rather than on whatever was typed three minutes ago.
-    /// </summary>
-    private void OnAccessRowSelected(object sender, SelectionChangedEventArgs e)
+    private void OnAccessRowSelected(object sender, SelectionChangedEventArgs e) =>
+        AccessOpenButton.IsEnabled = AccessGrid.SelectedItem is PersonRow;
+
+    private async void OnRevokeCard(object sender, RoutedEventArgs e)
     {
-        if (AccessGrid.SelectedItem is AccessRow row)
-            AccessRevokeCardBox.Text = row.Card;
+        // The selected line's number when it has exactly one; otherwise the operator says.
+        string initial = AccessGrid.SelectedItem is PersonRow { Fobs.Count: 1 } row ? row.Fobs[0] : "";
+        string? card = Dialogs.AskText(this, "Turn off a fob or code",
+            "The fob number or door code to turn off on every door panel where it works now.\n\n" +
+            "The panels are read first and you are asked again, with every door it closes.",
+            initial, okText: "Continue…");
+        if (card is null)
+            return;
+        if (!PersonAccess.IsCredentialNumber(card))
+        {
+            SetStatus($"“{card}” is not a fob number or door code — digits only.");
+            return;
+        }
+        await RunAccessWorkAsync(ct => RevokeCardAsync(card, ct));
     }
-
-    private async void OnRevokeCard(object sender, RoutedEventArgs e) =>
-        await RunAccessWorkAsync(RevokeCardAsync);
 
     /// <summary>
     /// Revokes one fob everywhere it is currently active: read the fleet, show the operator
@@ -478,15 +402,9 @@ public partial class MainWindow
     /// that lists every panel and door it will take away and defaults to No.
     /// </para>
     /// </remarks>
-    private async Task RevokeCardAsync(CancellationToken ct)
+    private async Task RevokeCardAsync(string card, CancellationToken ct)
     {
         int gen = ++_accessGen;
-        string card = AccessRevokeCardBox.Text.Trim();
-        if (card.Length == 0)
-        {
-            SetStatus("Enter a fob number to revoke, or select a row in the roster.");
-            return;
-        }
         if (!TryGetPanelSettings(out var settings))
             return;
 
@@ -870,7 +788,7 @@ public partial class MainWindow
         {
             MessageBox.Show(this,
                 "The names are shared from the site server, so they cannot all be cleared from one computer.\n\n" +
-                "To take one name off, select its fob and use Set name… with the box empty.",
+                "To take a name off, open the person and remove the fob from them.",
                 "DVRTool", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }

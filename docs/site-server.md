@@ -140,14 +140,14 @@ different.
 * **For a person who is in a group, the groups are the whole truth.** Doors they hold that none of
   their groups lists are taken away — on every panel that was read. The confirmation counts these.
 * **Taking somebody out of their last group does not take their doors away** — it stops managing
-  them. The page says so at that moment. To remove access, **Revoke…** the fob on *Door codes &
-  fobs*.
+  them. The page says so at that moment. To remove access, open the person on *Door codes &
+  fobs* and press **Take away all access…** (or **Turn off a fob or code…** for one number).
 * **Revoking a fob that belongs to a group member also takes the fob off their name** — from the
   app's *Revoke…* and from `dvrtool access revoke` alike (`SiteData.WithFobRevoked`) — so the next
   Apply does not hand it back. If the site data cannot be written at that moment (server away, or a
   look-only computer) the panels are still written and both front ends say, loudly, that the name
-  still has to come off. They keep their place in the groups for a replacement fob: name the
-  new fob with the same person's name (*Set name…*) and Apply.
+  still has to come off. They keep their place in the groups for a replacement fob: open them,
+  add the new fob and Save.
 * **A panel that could not be read gets no write** — no grant and no revoke — and is named as
   PARTIAL. "In step" is never concluded from a failed read. A panel with doors in a group that is
   not saved on this computer is reported the same way.
@@ -155,7 +155,8 @@ different.
   it is not issued afresh on a panel that does not hold it. Renewing access somebody set to end is a
   decision, not a side effect.
 * **A new card copies its validity window from the same fob on another panel**, so a person's fob
-  ends on the same day everywhere; with none to copy it runs ten years from now
+  ends on the same day everywhere; a credential new to every panel (a second fob, a door code)
+  takes the end date of the person's other credentials, starting now; with none to copy it runs ten years from now
   (`AccessProvisioner.DefaultValidity`). An existing card is written back as it was read, with only
   its doors changed.
 
@@ -165,7 +166,7 @@ different.
 that fobs hold today, with those fob-holders in it. Groups made this way describe the site exactly
 as it is, so Compare should report no differences; rename them afterwards. It refuses when any panel
 could not be read (a group made from half of somebody's doors would take the other half away), and
-an unnamed fob becomes a person called "Fob 12345" until *Set name…* fixes it.
+an unnamed fob becomes a person called "Fob 12345" until somebody opens it and types the name.
 
 ### Bringing the iVMS groups over
 
@@ -187,14 +188,55 @@ site data — this computer's, or the site server's when paired. It reads every 
 * It prints what **Apply to panels** would then do — on a faithful import, nothing — and saves only
   with `--force`. Schedules are not carried: a non-24/7 iVMS group gets a note saying so.
 
-## 7. Door codes & fobs
+## 7. Door codes & fobs — one line per person
 
-The old Access tab. *Load fobs* reads the picked panels — **all saved panels when none is ticked** —
-and the list shows names, panel names, door names and the groups each person is in, all from the
-site data. *Set name…* names the selected fob (a site-data change; nothing goes to a panel; a name
-that exactly matches one existing person adds the fob to them). *Revoke…* is unchanged in how it is
-gated. The iVMS import and one-off panel addresses are in two expanders at the bottom, closed until
-needed; an import now lands in the site data, so on a shared site one import serves every computer.
+The old Access tab, made **person-centric** on 2026-12-16 (`PersonAccess` / `PersonEdit` in Core,
+`MainWindow.People.cs` + `PersonWindow` in the app). A person carries any number of credentials —
+NFC fobs and keypad door codes alike, since a panel holds both as the same thing, a card number —
+and the page shows **one line per person**, not one line per fob per panel:
+
+| Column | From |
+|---|---|
+| Name, Groups | the site data |
+| Fobs and codes | every number on the person, spelled as the panels spell it where they hold it |
+| Doors they open | the union over all their credentials, panel by panel, with door names |
+| Works | `yes`, `partly` (one credential works, another that a panel holds does not), `no — turned off`, `ended`, `not on a panel` |
+| Until | the earliest end date among the credentials that work |
+
+A fob nobody has named is a line of its own after the people. Before *Load fobs* the list still
+shows the people the site data knows, with nothing said about doors. People with no group and no
+credential on any panel read (leavers an iVMS import brought along) are hidden unless *Show people
+with no access* is ticked.
+
+**Double-click a person** (or *Open…*), or press **Add person…**, for the **Person window**: name,
+fobs and door codes (Add / Remove…), and a checkbox per door group with the doors it opens. A line
+under the groups says what Save will do: in a group, their credentials open exactly the ticked
+groups' doors; in no group, DVRTool leaves their doors alone (a credential added then opens nothing).
+
+**Save** is the door-group Apply narrowed to that one person (`DoorGroupPlan.ForPerson`):
+
+1. The edit is checked against the site data first (digits only, at most 20; a number already on
+   somebody else is refused with their name).
+2. A **new person whose name matches one existing person** (names compared as imports compare them)
+   asks *same person?* — Yes adds the credentials and groups to them, so nobody becomes two people.
+3. A save that cannot change a door (in no group, nothing to turn off) goes straight to the site data.
+4. Otherwise every saved panel is read, and a default-No question lists every door that opens or
+   closes, closures first. No = nothing saved, the window stays open with the edits.
+5. Yes = the site data is saved, then each card is written exactly as Apply writes it (identity
+   re-checked on the write connection, `MovedSince`, read back) and the list is re-read. Nobody
+   else's card is part of it — fixing other people stays with *Apply to panels*.
+
+**Remove…** on a credential asks whether to **turn it off at the doors too** (Yes: revoked on every
+panel where it works, in the Save question) or only take it off the name. **Take away all access…**
+turns every credential of the person off everywhere and takes them out of all groups; the numbers
+stay on their name so a found fob can still be put to a name.
+
+**Turn off a fob or code…** revokes one number by itself, gated as *Revoke…* always was. The iVMS
+import and one-off panel addresses are in two expanders at the bottom; an import lands in the site
+data, so on a shared site one import serves every computer.
+
+Not exercised against a real panel yet: a Person-window save that writes (verified on a scratch
+profile with no panels: list, open, add a code, same-person merge, save without panels).
 
 The identity map file (`identity-map.json`) is still written as a mirror of the names, for scripts
 that read it; the site data is the source.

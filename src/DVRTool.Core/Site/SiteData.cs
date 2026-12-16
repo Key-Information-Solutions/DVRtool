@@ -416,6 +416,18 @@ public sealed record SiteData
             : People.FirstOrDefault(p => p.Fobs.Any(f => AccessRoster.NormalizeCardNo(f) == key));
     }
 
+    /// <summary>
+    /// Everybody whose name is this one once case, spaces and punctuation are set aside
+    /// (“Ada.Example” is “Ada Example”) — the comparison every import already makes.
+    /// </summary>
+    public IReadOnlyList<SitePerson> PeopleNamed(string name, string? exceptId = null)
+    {
+        string key = IdentityMap.NormalizeName(name);
+        return key.Length == 0
+            ? []
+            : People.Where(p => p.Id != exceptId && IdentityMap.NormalizeName(p.Name) == key).ToList();
+    }
+
     /// <summary>Adds a person, or replaces the one with the same id.</summary>
     /// <exception cref="SiteDataException">
     /// The name is blank, or one of the fobs already belongs to somebody else — a fob opens

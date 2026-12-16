@@ -1,0 +1,111 @@
+<Window x:Class="DVRTool.App.PersonWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Person" Height="620" Width="640" MinHeight="480" MinWidth="520"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="130"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2*" MinHeight="90"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="3*" MinHeight="90"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Name" VerticalAlignment="Center"/>
+        <TextBox x:Name="NameBox" Grid.Row="0" Grid.Column="1" Margin="0,3" TextChanged="OnInputChanged"/>
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Fobs and door codes" VerticalAlignment="Top"
+                   Margin="0,10,0,0" TextWrapping="Wrap"/>
+        <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,8,0,3">
+            <Button x:Name="AddFobButton" DockPanel.Dock="Right" Content="Add" Click="OnAddFob"
+                    Padding="12,2" Margin="6,0,0,0"
+                    ToolTip="Adds the number to this person. Nothing is written to a door panel until you press Save."/>
+            <TextBox x:Name="NewFobBox" VerticalContentAlignment="Center" TextChanged="OnNewFobChanged"
+                     KeyDown="OnNewFobKeyDown">
+                <TextBox.ToolTip>
+                    <TextBlock>
+                        A fob's number (printed on the fob or card) or a keypad door code.<LineBreak/>
+                        The panels hold both the same way, as a number — digits only,<LineBreak/>
+                        leading zeros kept as typed.
+                    </TextBlock>
+                </TextBox.ToolTip>
+            </TextBox>
+        </DockPanel>
+        <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,3">
+            <Button x:Name="RemoveFobButton" DockPanel.Dock="Right" Content="Remove…" Click="OnRemoveFob"
+                    Padding="10,2" Margin="6,0,0,0" VerticalAlignment="Top" IsEnabled="False"
+                    ToolTip="Takes the selected fob or code off this person, and asks whether to turn it off at the doors too."/>
+            <ListBox x:Name="FobList" SelectionChanged="OnFobSelected">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,1">
+                            <TextBlock Text="{Binding Fob}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Status}" Foreground="#555555" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="Door groups" VerticalAlignment="Top" Margin="0,8,0,0"/>
+        <TextBlock x:Name="GroupNote" Grid.Row="3" Grid.Column="1" Margin="0,8,0,4" TextWrapping="Wrap"
+                   Foreground="#555555"/>
+        <Border Grid.Row="4" Grid.Column="1" BorderBrush="#ABADB3" BorderThickness="1" Margin="0,0,0,3">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="GroupList" Margin="4">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding Checked, Mode=TwoWay}" Margin="0,2"
+                                      Checked="OnGroupToggled" Unchecked="OnGroupToggled">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Doors}" Foreground="#555555" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <TextBlock x:Name="ComplaintText" Grid.Row="5" Grid.Column="1" Margin="0,4,0,0"
+                   TextWrapping="Wrap" Foreground="DarkRed"/>
+        <TextBlock x:Name="BusyText" Grid.Row="6" Grid.Column="1" Margin="0,4,0,0"
+                   TextWrapping="Wrap" Foreground="#555555"/>
+
+        <DockPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,10,0,0">
+            <Button x:Name="TakeAwayButton" DockPanel.Dock="Left" Content="Take away all access…"
+                    Click="OnTakeAway" Padding="10,3">
+                <Button.ToolTip>
+                    <TextBlock>
+                        Turns off every fob and code of this person on every door panel and takes<LineBreak/>
+                        them out of all their groups. Their name stays, with the fobs on it, so a<LineBreak/>
+                        found fob can still be put to a name. The panels are read first and the<LineBreak/>
+                        question lists every door that closes.
+                    </TextBlock>
+                </Button.ToolTip>
+            </Button>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SaveButton" Content="Save…" Click="OnSave" IsDefault="True"
+                        Width="96" Margin="0,0,6,0">
+                    <Button.ToolTip>
+                        <TextBlock>
+                            Saves the name, fobs and groups. When that changes what a door does,<LineBreak/>
+                            the panels are read first and a question lists every door that opens<LineBreak/>
+                            or closes — nothing is written to a panel until you say Yes.
+                        </TextBlock>
+                    </Button.ToolTip>
+                </Button>
+                <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel" IsCancel="True" Width="76"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
