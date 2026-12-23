@@ -167,6 +167,8 @@ public partial class MainWindow
             BindPanelSerials(roster, settings.Panels);
             await RegisterRosterAsync(roster, settings.Panels);
             ShowRoster(roster);
+            if (RefusedForNoPanel(owner, roster, $"{edit.Name} was not saved"))
+                return false;
             // Against the copy the read may just have added panels to.
             plan = DoorGroupPlan.ForPerson(edit.ApplyTo(_site), edit.PersonId, edit.FobsToTurnOff, roster, DateTime.Now,
                 edit.Replaces);
@@ -192,6 +194,28 @@ public partial class MainWindow
                 return false;
             if (MessageBox.Show(owner, DescribePersonSave(edit, plan), "DVRTool — save and change doors",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                SetStatus($"{edit.Name} was not saved and no door panel was touched.");
+                return false;
+            }
+        }
+        else if (plan.IsPartial)
+        {
+            // Nothing to write on the panels that answered says nothing about the ones that did
+            // not, and those may be the very doors this save is about. Never a quiet save.
+            if (_cleanupStarted)
+                return false;
+            string missed = string.Join(", ", plan.UnreadablePanels.Concat(plan.PanelsNotRead));
+            if (MessageBox.Show(owner,
+                    $"{missed} could not be read from this computer, so {edit.Name}'s doors there cannot be checked or changed. " +
+                    "The panels that answered need no change.\n\n" +
+                    $"Save {edit.Name} anyway? Nothing is written to a door panel, and their doors on {missed} stay as they " +
+                    "are until somebody presses Apply to panels on the Door groups page." +
+                    (edit.FobsToTurnOff.Count > 0
+                        ? $"\n\nCAUTION — {string.Join(", ", edit.FobsToTurnOff)} may keep working there."
+                        : ""),
+                    "DVRTool — not every door panel answered", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                    MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 SetStatus($"{edit.Name} was not saved and no door panel was touched.");
                 return false;
@@ -565,6 +589,9 @@ public partial class MainWindow
             BindPanelSerials(roster, settings.Panels);
             await RegisterRosterAsync(roster, settings.Panels);
             ShowRoster(roster);
+            // Removing the names now would leave every fob working with nobody's name on it.
+            if (RefusedForNoPanel(owner, roster, "Nobody was removed"))
+                return false;
             plan = PersonRemoval.Plan(_site, targets, roster);
         }
         catch (OperationCanceledException)
@@ -673,6 +700,26 @@ public partial class MainWindow
             text += $"Not checked or changed: {string.Join(", ", plan.UnreadablePanels.Concat(plan.PanelsNotRead))}.\n\n";
         SetStatus("Removal finished, but not everything was turned off — see the message.");
         Tell(this, text.TrimEnd(), MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// Stops a change to somebody's doors when no panel answered, and says why. Without this an
+    /// empty read looks like "nothing to write" and the site data changes with no door following
+    /// it: a new person whose code opens nothing, or a leaver whose code still opens everything.
+    /// </summary>
+    /// <param name="outcome">What did not happen (“Nobody was removed”).</param>
+    private bool RefusedForNoPanel(Window owner, AccessRoster roster, string outcome)
+    {
+        if (!roster.NoneAnswered)
+            return false;
+        SetStatus($"{outcome} — no door panel could be read.");
+        Tell(owner, $"{outcome}, and no door was changed: this computer could not read any door panel.\n\n" +
+                    (SdkMissingForPanels
+                        ? "The Hikvision SDK, which DVRTool needs to talk to a door panel, is not on this computer. " +
+                          "Close this window, press “Get SDK…” at the top of the Door codes & fobs page, then try again."
+                        : string.Join("\n", roster.FailureLines(PanelTitle))),
+            MessageBoxImage.Warning);
+        return true;
     }
 
     private void Tell(Window owner, string text, MessageBoxImage image = MessageBoxImage.Information)

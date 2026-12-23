@@ -640,6 +640,15 @@ public partial class MainWindow
             BindPanelSerials(roster, settings.Panels);
             await RegisterRosterAsync(roster, settings.Panels);
             ShowRoster(roster);
+            if (roster.NoneAnswered)
+            {
+                // An empty read has no differences in it; that is not a match.
+                GroupsPlanGrid.ItemsSource = null;
+                SayPlan("No door panel could be read, so nothing was compared or changed — see the warning on the " +
+                        "Door codes & fobs page.", true);
+                SetStatus("No door panel could be read.");
+                return;
+            }
             plan = DoorGroupPlan.For(_site, roster, DateTime.Now);
             ShowPlan(plan, outcomes: null);
         }
@@ -665,7 +674,9 @@ public partial class MainWindow
         }
         if (!plan.HasWork)
         {
-            SetStatus("Nothing to apply — the doors already match the groups.");
+            SetStatus(plan.IsPartial
+                ? "Nothing to apply on the panels that answered — see PARTIAL on the Door groups page for the rest."
+                : "Nothing to apply — the doors already match the groups.");
             return;
         }
         if (_cleanupStarted)
@@ -793,7 +804,9 @@ public partial class MainWindow
         SetStatus(outcomes is null
             ? plan.HasWork
                 ? $"{Plural(plan.Changes.Count, "difference", "differences")} between the groups and the door panels."
-                : "The door panels match the groups."
+                : plan.IsPartial
+                    ? "The panels that answered match the groups; not every panel could be read."
+                    : "The door panels match the groups."
             : outcomes.All(o => o.Ok)
                 ? $"Applied {Plural(outcomes.Count, "change", "changes")} to the door panels; all verified."
                 : "Apply incomplete — see the Door groups page.");

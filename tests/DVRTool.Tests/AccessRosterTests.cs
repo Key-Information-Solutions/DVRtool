@@ -35,6 +35,29 @@ public class AccessRosterTests
     }
 
     [Fact]
+    public void NoneAnsweredOnlyWhenEveryPanelAskedFailed()
+    {
+        var failed = AccessPanelResult.Failed("10.0.0.2", "no SDK");
+        Assert.True(AccessRoster.Build([AccessPanelResult.Failed("10.0.0.1", "no SDK"), failed]).NoneAnswered);
+        // One answer, even an empty one, is a read; nothing asked is not a failure.
+        Assert.False(AccessRoster.Build([Panel("10.0.0.1"), failed]).NoneAnswered);
+        Assert.False(AccessRoster.Build([]).NoneAnswered);
+    }
+
+    [Fact]
+    public void FailureLinesSayASharedReasonOnce()
+    {
+        var roster = AccessRoster.Build([
+            AccessPanelResult.Failed("10.0.0.1", "no SDK"),
+            AccessPanelResult.Failed("10.0.0.2", "timed out"),
+            AccessPanelResult.Failed("10.0.0.3", "no SDK"),
+            Panel("10.0.0.4"),
+        ]);
+
+        Assert.Equal(["P1, P3: no SDK", "P2: timed out"], roster.FailureLines(host => "P" + host[^1]));
+    }
+
+    [Fact]
     public void CardNumbersJoinNumericallySoLeadingZerosUnify()
     {
         // The device refuses to hold both "1" and "01" — it compares integer values. A

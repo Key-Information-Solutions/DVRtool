@@ -26,6 +26,24 @@ public partial class MainWindow
         LiveGetSdkButton.IsEnabled = !_sdkInstalling;
     }
 
+    /// <summary>
+    /// Door panels are reached through the SDK and nothing else, so without one no fob can be
+    /// read or written from this computer. False when a folder was typed on the page: then the
+    /// panel's own error says what is wrong with that folder.
+    /// </summary>
+    private bool SdkMissingForPanels =>
+        OperatingSystem.IsWindows() && Environment.Is64BitProcess &&
+        CurrentSdkDirectory is null && !SdkRuntime.IsInstalled;
+
+    /// <summary>The same button on the Door codes &amp; fobs page, where the SDK is not optional.</summary>
+    private void UpdateAccessGetSdkButton()
+    {
+        AccessGetSdkButton.Visibility = _sdkInstalling || (SdkMissingForPanels && _devices.Any(d => d.IsPanel))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        AccessGetSdkButton.IsEnabled = !_sdkInstalling;
+    }
+
     private async void OnGetSdk(object sender, RoutedEventArgs e)
     {
         if (_sdkInstalling)
@@ -36,7 +54,10 @@ public partial class MainWindow
         {
             SdkRuntime.Refresh();
             UpdateLiveTransportForDevice(DeviceList.SelectedItem as SavedDevice);
+            UpdateAccessGetSdkButton();
             SetStatus($"Hikvision SDK found ({existing.Origin}) — nothing to download.");
+            if (ReferenceEquals(sender, AccessGetSdkButton))
+                await RunAccessWorkAsync(LoadRosterAsync);
             return;
         }
 
@@ -55,9 +76,11 @@ public partial class MainWindow
             return;
         }
 
+        bool ready = false;
         _sdkInstalling = true;
-        LiveGetSdkButton.Content = "Getting SDK…";
+        LiveGetSdkButton.Content = AccessGetSdkButton.Content = "Getting SDK…";
         UpdateGetSdkButton(DeviceList.SelectedItem as SavedDevice);
+        UpdateAccessGetSdkButton();
         try
         {
             using var installer = new SdkInstaller(productVersion: ProductVersion.Display);
@@ -73,6 +96,7 @@ public partial class MainWindow
                 SdkInstallResult.AlreadyPresent a => $"Hikvision SDK found ({a.Location.Origin}) — nothing to download.",
                 _ => "Hikvision SDK ready.",
             });
+            ready = true;
         }
         catch (Exception ex) when (ex is NvrException or SdkVerificationException or HttpRequestException
                                        or IOException or UnauthorizedAccessException)
@@ -84,9 +108,15 @@ public partial class MainWindow
         finally
         {
             _sdkInstalling = false;
-            LiveGetSdkButton.Content = "Get SDK…";
+            LiveGetSdkButton.Content = AccessGetSdkButton.Content = "Get SDK…";
             if (!_closePending)
+            {
                 UpdateLiveTransportForDevice(DeviceList.SelectedItem as SavedDevice);
+                UpdateAccessGetSdkButton();
+            }
         }
+        // Asked for from the door page: the panels can be read now, so read them.
+        if (ready && !_closePending && ReferenceEquals(sender, AccessGetSdkButton))
+            await RunAccessWorkAsync(LoadRosterAsync);
     }
 }

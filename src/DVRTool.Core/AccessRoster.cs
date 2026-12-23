@@ -74,6 +74,23 @@ public sealed record AccessRoster
     /// <summary>True when at least one panel could not be read, so the roster is partial.</summary>
     public bool IsPartial => Panels.Any(p => !p.Ok);
 
+    /// <summary>
+    /// True when panels were asked and not one answered. Nothing about any door is known then,
+    /// so a change to somebody's doors cannot be compared, made or checked — a write path must
+    /// stop here rather than find "nothing to change" in an empty roster.
+    /// </summary>
+    public bool NoneAnswered => Panels.Count > 0 && Panels.All(p => !p.Ok);
+
+    /// <summary>
+    /// Why panels could not be read, one line per reason with the panels that gave it, so a
+    /// cause they all share (no SDK on this computer) is said once.
+    /// </summary>
+    public IReadOnlyList<string> FailureLines(Func<string, string> panelTitle) =>
+        FailedPanels
+            .GroupBy(p => p.Error ?? "unreadable", StringComparer.Ordinal)
+            .Select(g => $"{string.Join(", ", g.Select(p => panelTitle(p.PanelHost)))}: {g.Key}")
+            .ToList();
+
     public static AccessRoster Build(IEnumerable<AccessPanelResult> results)
     {
         var panels = results.ToList();

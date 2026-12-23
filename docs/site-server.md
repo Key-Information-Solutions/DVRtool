@@ -153,6 +153,13 @@ different.
 * **A panel that could not be read gets no write** — no grant and no revoke — and is named as
   PARTIAL. "In step" is never concluded from a failed read. A panel with doors in a group that is
   not saved on this computer is reported the same way.
+* **When no panel answers, nothing is saved** (`AccessRoster.NoneAnswered`, 2026-12-23): a Person
+  Save, a delete, *Turn off a fob or code…* and Apply all stop with the reason, and the site data
+  keeps what it had. Until then an empty read counted as "no change needed": on a workstation with
+  no Hikvision SDK a new person was saved into their group with no code on any panel, and deletes
+  took the names off codes that went on opening the door. When only some panels answered and those
+  need no change, a Person Save asks first and defaults to No. A workstation without the SDK says
+  so on the Door codes & fobs page, with a **Get SDK…** button beside it.
 * **A fob whose end date has passed is reported and left alone** — and, when it is live on no panel,
   it is not issued afresh on a panel that does not hold it. Renewing access somebody set to end is a
   decision, not a side effect.

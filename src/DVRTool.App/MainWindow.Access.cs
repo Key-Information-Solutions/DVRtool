@@ -127,6 +127,7 @@ public partial class MainWindow
     /// </summary>
     private void AutoLoadRosterOnFirstOpen()
     {
+        UpdateAccessGetSdkButton();
         if (_accessAutoLoaded || _accessRoster is not null || _accessTask is not null || _cleanupStarted)
             return;
         if (!_devices.Any(d => d.IsPanel))
@@ -307,6 +308,7 @@ public partial class MainWindow
         _accessRoster = roster;
         RenderRoster();
 
+        UpdateAccessGetSdkButton();
         var failed = roster.FailedPanels.ToList();
         int ok = roster.Panels.Count - failed.Count;
         if (failed.Count == 0)
@@ -314,6 +316,16 @@ public partial class MainWindow
             AccessWarning.Text = "";
             AccessWarning.Visibility = Visibility.Collapsed;
             SetStatus($"{roster.Entries.Count} fob(s) across {ok} door panel(s).");
+            return;
+        }
+
+        if (roster.NoneAnswered && SdkMissingForPanels)
+        {
+            AccessWarning.Text =
+                "This computer cannot talk to the door panels: the Hikvision SDK is not installed. Until it is, " +
+                "nobody's doors can be read or changed from here — press “Get SDK…”.";
+            AccessWarning.Visibility = Visibility.Visible;
+            SetStatus("No door panel could be read — the Hikvision SDK is not on this computer.");
             return;
         }
 
@@ -463,6 +475,8 @@ public partial class MainWindow
 
             BindPanelSerials(roster, settings.Panels);
             ShowRoster(roster);
+            if (RefusedForNoPanel(this, roster, $"{card} was not turned off"))
+                return;
             plan = CardRevokePlan.For(WithNames(roster), card);
         }
         catch (OperationCanceledException)

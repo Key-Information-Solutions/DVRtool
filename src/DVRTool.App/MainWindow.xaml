@@ -758,6 +758,9 @@
                                     ToolTip="Reads every fob from the door panels again. Nothing is changed. The page reads them by itself when it first opens and after every change made here, so this is for picking up a change made somewhere else."/>
                             <Button Content="Add a door panel…" Click="OnAddDoorPanel" Margin="8,0,0,0" Padding="10,3"
                                     ToolTip="Save a door panel's address and password so it can be read from here."/>
+                            <Button x:Name="AccessGetSdkButton" Content="Get SDK…" Click="OnGetSdk" Margin="8,0,0,0"
+                                    Padding="10,3" FontWeight="Bold" Visibility="Collapsed"
+                                    ToolTip="Hikvision's SDK is how DVRTool talks to a door panel, and this computer has no copy. Downloads it from Hikvision (it asks first), then reads the panels."/>
                             <TextBlock Text="Find " VerticalAlignment="Center" Margin="24,0,0,0"/>
                             <TextBox x:Name="AccessFilterBox" Width="170" TextChanged="OnAccessFilterChanged"
                                      VerticalContentAlignment="Center"
