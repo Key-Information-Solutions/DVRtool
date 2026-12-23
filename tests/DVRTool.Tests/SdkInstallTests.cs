@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
+using DVRTool.Core;
 using DVRTool.Vendors.HikvisionSdk;
 using Xunit;
 
@@ -194,6 +195,41 @@ public sealed class SdkInstallTests : IDisposable
 
         Assert.False(Directory.Exists(Path.Combine(root, "9.9.9.9")));
         Assert.False(File.Exists(Path.Combine(root, ".download", pinned.FileName)));
+    }
+
+    [Fact]
+    public async Task A_folder_a_scanner_holds_open_is_moved_once_it_lets_go()
+    {
+        string staging = Path.Combine(_temp, ".staging-x"), target = Path.Combine(_temp, "in-place");
+        Directory.CreateDirectory(staging);
+        string dll = Path.Combine(staging, "HCNetSDK.dll");
+        File.WriteAllText(dll, "x");
+        var held = new FileStream(dll, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var move = SdkInstaller.MoveIntoPlaceAsync(staging, target, TimeSpan.FromMilliseconds(100), CancellationToken.None);
+        await Task.Delay(250);
+        Assert.False(move.IsCompleted, "the held folder cannot have moved yet");
+        held.Dispose();
+        await move;
+
+        Assert.True(File.Exists(Path.Combine(target, "HCNetSDK.dll")));
+        Assert.False(Directory.Exists(staging));
+    }
+
+    [Fact]
+    public async Task A_folder_that_never_comes_free_is_an_ordinary_error()
+    {
+        string staging = Path.Combine(_temp, ".staging-y"), target = Path.Combine(_temp, "never");
+        Directory.CreateDirectory(staging);
+        string dll = Path.Combine(staging, "HCNetSDK.dll");
+        File.WriteAllText(dll, "x");
+        using var held = new FileStream(dll, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var e = await Assert.ThrowsAsync<NvrException>(() =>
+            SdkInstaller.MoveIntoPlaceAsync(staging, target, TimeSpan.FromMilliseconds(1), CancellationToken.None));
+
+        Assert.Contains("antivirus", e.Message);
+        Assert.False(Directory.Exists(target));
     }
 
     [Fact]

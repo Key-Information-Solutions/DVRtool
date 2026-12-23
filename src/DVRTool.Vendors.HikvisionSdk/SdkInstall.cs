@@ -373,12 +373,13 @@ public sealed class SdkInstaller : IDisposable
                         "command using the SDK, then retry.");
                 }
             }
-            Directory.Move(staging, TargetDirectory);
+            await MoveIntoPlaceAsync(staging, TargetDirectory, MoveRetryDelay, ct);
         }
         finally
         {
             if (Directory.Exists(staging))
-                try { Directory.Delete(staging, recursive: true); } catch (IOException) { }
+                try { Directory.Delete(staging, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
         TryDelete(DownloadPath); // 300 MB we no longer need; kept on failure so a retry skips the download
@@ -386,6 +387,35 @@ public sealed class SdkInstaller : IDisposable
         var location = new SdkLocation(TargetDirectory, SdkSource.Managed, "downloaded by DVRTool",
             SdkValidator.FileVersion(TargetDirectory));
         return new SdkInstallResult.Installed(location, downloaded);
+    }
+
+    private static readonly TimeSpan MoveRetryDelay = TimeSpan.FromSeconds(1);
+    internal const int MoveAttempts = 15;
+
+    /// <summary>
+    /// Renames the finished staging folder to its real name, waiting out an antivirus scan:
+    /// Windows refuses to rename a folder while anything holds a file inside it open, and a
+    /// folder of DLLs written a moment ago is exactly what a scanner opens (seen 2026-12-23 on a
+    /// PC running Webroot, where the same install went through seconds later).
+    /// </summary>
+    internal static async Task MoveIntoPlaceAsync(string staging, string target, TimeSpan delay, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(staging, target);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= MoveAttempts)
+                    throw new NvrException(
+                        $"The SDK was downloaded and verified, but Windows would not put it in place ({e.Message}) — " +
+                        "usually antivirus still scanning it. Try again in a minute; the download is kept.");
+            }
+            await Task.Delay(delay, ct);
+        }
     }
 
     /// <summary>Removes DVRTool's own copy (never a Hikvision client's). True if anything was there.</summary>

@@ -44,7 +44,8 @@ clears it after DVRTool installs one.
   be our own `DVRTool/x.y.z`.
 - The zip is ~300 MB (demos and PDFs); only `<root>/lib/` is unpacked (~50 MB), minus
   `ClientDemoEn.exe`, `*.lib` and `ClientDemoDll\`. Entries that would land outside the target
-  folder are refused. Unpacking goes to a `.staging-*` folder, then a rename.
+  folder are refused. Unpacking goes to a `.staging-*` folder, then a rename. The rename is retried
+  for ~15 s (2026-12-23): antivirus scanning the new DLLs holds the folder, and Windows refuses it.
 - Per-user, under `%LOCALAPPDATA%` — **no elevation**, in keeping with the updater.
 - The zip sits in `.download\` until unpacking succeeds, so a failed unpack retries without
   re-downloading; it is deleted after.
